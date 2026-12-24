@@ -94,7 +94,7 @@ A session started with `--boat` stays a boat session: resuming it, `/new` and fo
 
 | Command | What it does |
 |---|---|
-| `/boat` or `/boat status` | The VM, its state, the uploaded commit, and how many commits wait for delivery |
+| `/boat` or `/boat status` | The VM, its state, the uploaded commit, and how many commits wait for delivery. It never resumes a stopped VM |
 | `/boat retry` | Prepare or reconnect again, for instance after the VM was stopped |
 | `/boat deliver` | Get the VM's commits back |
 | `/boat rm` | Delete the VM |
@@ -203,7 +203,7 @@ tools.
 ## Getting work back
 
 The agent commits in the VM, on the branch you uploaded, without a signature. pi-boat collects these commits when a
-session ends, and when you run `/boat status`, `/boat deliver` or `/boat rm`. Collected commits are in
+session ends, and when you run `/boat status` (only from a running VM), `/boat deliver` or `/boat rm`. Collected commits are in
 `refs/boat/<vm id>/tip`. No branch of yours changes.
 
 `/boat deliver`:

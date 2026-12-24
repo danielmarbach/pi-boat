@@ -169,6 +169,14 @@ export class BoatSession {
 		}
 	}
 
+	/** The session's VM, while it is the recorded one and runs: for what must never start or resume it. */
+	async runningVm(): Promise<LiveVm | undefined> {
+		const live = this.live();
+		const { record } = await this.record();
+		if (!live || !isBinding(record) || record.vmId !== live.binding.vmId) return undefined;
+		return (await this.#running(record.vmId)) ? { link: live.link, binding: record } : undefined;
+	}
+
 	#running(vmId: string): Promise<boolean> {
 		return this.cli.info(vmId).then(
 			({ state }) => state === "ready" || state === "idle",

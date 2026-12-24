@@ -157,6 +157,27 @@ describe("what a project asks for", () => {
 	});
 });
 
+describe("/boat status", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start();
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("does not resume a stopped VM", async () => {
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "true");
+		stopVm(world);
+		await pi.prompt("/boat status");
+		assert.match(notifications(pi).at(-1) ?? "", /VM bx_test0001: stopped[\s\S]*not running, so its commits were not collected/);
+		assert.deepEqual(boatCalls(world, "resume"), []);
+		await pi.close();
+		assert.deepEqual(boatCalls(world, "resume"), []);
+	});
+});
+
 describe("between two sessions", () => {
 	let world: World;
 	before(async () => {
