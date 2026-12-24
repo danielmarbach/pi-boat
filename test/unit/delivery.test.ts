@@ -170,6 +170,17 @@ exec ssh-keygen "\${args[@]}"
 		}
 	});
 
+	test("signs on its own only when commit.gpgsign does not say no", async () => {
+		const r = repos();
+		const setup = async () => {
+			const { sign, ask } = await signingSetup(r.host);
+			return { sign, ask };
+		};
+		assert.deepEqual(await setup(), { sign: true, ask: false });
+		gitIn(r.host, ["config", "commit.gpgsign", "false"]);
+		assert.deepEqual(await setup(), { sign: false, ask: true });
+	});
+
 	test("refuses merges, rewritten histories and messages that are not UTF-8", async () => {
 		const cases: [RegExp, (r: Repos) => void][] = [
 			[

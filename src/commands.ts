@@ -60,6 +60,8 @@ export async function collectAtClose(session: BoatSession, ctx: ExtensionContext
 const DELIVER = "Deliver";
 const DIFF = "Show messages and diffs";
 const CANCEL = "Cancel";
+const SIGN = "Sign";
+const UNSIGNED = "Deliver unsigned";
 
 /**
  * Show the VM's commits, ask, re-create them signed on `boat/<branch>`, and offer to fast-forward the branch. When
@@ -105,16 +107,20 @@ export async function deliver(session: BoatSession, ctx: ExtensionContext): Prom
 			await ctx.ui.editor("Messages and diffs of the commits; changes made here are ignored", await commitsWithDiffs(root, base, vmTip));
 		}
 		const signing = await signingSetup(root);
-		const UNSIGNED = "Deliver unsigned";
-		if (
-			!signing.sign &&
-			(await ctx.ui.select("Deliver unsigned?\nYour git config has no key to sign with and does not set commit.gpgsign.", [
-				CANCEL,
-				UNSIGNED,
-			])) !== UNSIGNED
-		) {
-			say(ctx, "Nothing was delivered.");
-			return;
+		if (signing.ask) {
+			const question = "Sign the delivered commits?\nYour git config names a key to sign with, but sets commit.gpgsign to false.";
+			const choice = await ctx.ui.select(question, [CANCEL, SIGN, UNSIGNED]);
+			signing.sign = choice === SIGN;
+			if (choice !== SIGN && choice !== UNSIGNED) {
+				say(ctx, "Nothing was delivered.");
+				return;
+			}
+		} else if (!signing.sign) {
+			const question = "Deliver unsigned?\nYour git config has no user.signingkey and does not set commit.gpgsign to true.";
+			if ((await ctx.ui.select(question, [CANCEL, UNSIGNED])) !== UNSIGNED) {
+				say(ctx, "Nothing was delivered.");
+				return;
+			}
 		}
 
 		const tip = await session.locked(root, async () => {

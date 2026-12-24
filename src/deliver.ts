@@ -21,14 +21,17 @@ const setting = (root: string, key: string, type: "bool" | "path" | undefined = 
 		() => undefined,
 	);
 
-/** Commits are signed when the user's git config says to, or names a key to sign with. */
-export async function signingSetup(root: string): Promise<Signing> {
+/**
+ * Commits are signed when the user's git config says to, or names a key and says nothing. `ask`: it names a key but
+ * says not to sign, for instance because the key is not at hand in this repository, so the user decides.
+ */
+export async function signingSetup(root: string): Promise<Signing & { ask: boolean }> {
 	const ssh = (await setting(root, "gpg.format")) === "ssh";
-	const sign =
-		(await setting(root, "commit.gpgsign", "bool")) === "true" ||
+	const wanted = await setting(root, "commit.gpgsign", "bool");
+	const key =
 		(await setting(root, "user.signingkey")) !== undefined ||
 		(ssh && (await setting(root, "gpg.ssh.defaultKeyCommand")) !== undefined);
-	return { sign, ssh };
+	return { sign: wanted === "true" || (wanted === undefined && key), ssh, ask: wanted === "false" && key };
 }
 
 const PUBLIC_KEY = /^(?:ssh-|ecdsa-|sk-)\S+ +\S+/;

@@ -232,10 +232,10 @@ yourself.
 
 ### Signing
 
-pi-boat follows your git config. It signs if `user.signingkey` is set or `commit.gpgsign` is `true` (or, for SSH
-signing, `gpg.ssh.defaultKeyCommand` is set). Otherwise it asks before it delivers unsigned, with Cancel
-preselected. If signing fails, nothing
-is delivered.
+pi-boat follows your git config. It signs if `commit.gpgsign` is `true`, or if `commit.gpgsign` is unset and
+`user.signingkey` is set (or, for SSH signing, `gpg.ssh.defaultKeyCommand`). If `commit.gpgsign` is `false` although a
+key is configured, it asks whether to sign. Without a key it asks before it delivers unsigned. Cancel is preselected in
+both questions. If signing fails, nothing is delivered.
 
 SSH signing, for example:
 

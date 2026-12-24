@@ -153,6 +153,28 @@ describe("delivery without the fast-forward", () => {
 		await pi.close();
 	});
 
+	test("with commit.gpgsign false and a key, asks whether to sign", async () => {
+		const pi = start(world);
+		await work(pi, "four");
+		world.git("config", "commit.gpgsign", "false");
+		const before = world.git("for-each-ref", "refs/heads");
+		assert.match(await deliver(pi), /Nothing was delivered/);
+		const asked = pi.ui.findLast((request) => String(request.title).startsWith("Sign the delivered commits?"));
+		assert.deepEqual(asked?.options, ["Cancel", "Sign", "Deliver unsigned"]);
+		assert.equal(world.git("for-each-ref", "refs/heads"), before);
+
+		pi.selections.push("Deliver", "Sign");
+		await pi.prompt("/boat deliver");
+		verify(world, head(world));
+
+		await work(pi, "five");
+		pi.selections.push("Deliver", "Deliver unsigned");
+		await pi.prompt("/boat deliver");
+		assert.doesNotMatch(world.git("cat-file", "commit", "HEAD"), /\ngpgsig /);
+		world.git("config", "--unset", "commit.gpgsign");
+		await pi.close();
+	});
+
 	test("a delivery that is cancelled changes nothing", async () => {
 		const pi = start(world);
 		await work(pi, "three");
