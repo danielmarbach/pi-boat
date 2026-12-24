@@ -269,14 +269,18 @@ exec ssh-keygen "\${args[@]}"
 
 	test("shows every message completely, whatever is cut off of the diffs, and says which have a body", async () => {
 		const r = repos();
-		r.work({ big: "line\n".repeat(50_000) }, "one\n");
-		r.work({ "two.txt": "two\n" }, "two\n\nReviewed-by: security\u001b]0;t\u0007\n");
+		r.work({ "one.txt": "one\n" }, "one\n\nReviewed-by: security\u001b]0;t\u0007\n");
+		const view = async () => commitsWithDiffs(r.host, r.base, await collect(r.link(), r.binding()));
+		assert.match(await view(), /\n {4}one\n {4}\n {4}Reviewed-by: security<U\+001B>\]0;t<U\+0007>\n[\s\S]*\n\+one\n/);
+
+		r.work({ big: "line\n".repeat(50_000) }, "big\n");
+		r.work({}, "last\n\nbeyond the cut\n");
 		const tip = await collect(r.link(), r.binding());
-		assert.deepEqual((await readRange(r.host, r.base, tip)).map((commit) => commit.hasBody), [false, true]);
-		const view = await commitsWithDiffs(r.host, r.base, tip);
-		assert.match(view, /AuthorDate: .*\n.*\n.*\n\n {4}two\n {4}\n {4}Reviewed-by: security<U\+001B>\]0;t<U\+0007>\n/);
-		assert.match(view, /cut off; the messages above are complete/);
-		assert.doesNotMatch(view, /\u001b|\+two/);
+		assert.deepEqual((await readRange(r.host, r.base, tip)).map((commit) => commit.hasBody), [true, false, true]);
+		const cut = await view();
+		assert.match(cut, /\n {4}last\n {4}\n {4}beyond the cut\n/);
+		assert.match(cut, /cut off; the messages above are complete/);
+		assert.doesNotMatch(cut, /\u001b/);
 	});
 
 	test("names files of the range that can make the host run something", async () => {
