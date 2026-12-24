@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { printable } from "./commits.ts";
 
 /** A program to run in the VM, without a shell. */
 export interface VmProcess {
@@ -84,7 +85,8 @@ const NOT_INSTALLED = 97;
 const SUPERVISOR = readFileSync(new URL("../vm/job.py", import.meta.url));
 const SUPERVISOR_HASH = createHash("sha256").update(SUPERVISOR).digest("hex");
 
-const RUN_SCRIPT = `f="$HOME/.pi-boat/job-$1.py"; [ -f "$f" ] || exit ${NOT_INSTALLED}; shift; exec python3 "$f" "$@"`;
+// -I -S: what a command left in the VM's Python site folders or environment is not loaded into the supervisor.
+const RUN_SCRIPT = `f="$HOME/.pi-boat/job-$1.py"; [ -f "$f" ] || exit ${NOT_INSTALLED}; shift; exec python3 -I -S "$f" "$@"`;
 
 // The hash check keeps a transfer cut off by a lost connection from being installed.
 const INSTALL_SCRIPT = `import hashlib, os, sys
@@ -111,6 +113,31 @@ type Control =
 			survivors: boolean;
 	  }
 	| { boat: "lost"; why: string };
+
+/** A control line, or `undefined` when it isn't one: the VM can send anything. Its strings are safe to show. */
+function parseControl(line: string): Control | undefined {
+	let data: Record<string, unknown>;
+	try {
+		data = JSON.parse(line) as Record<string, unknown>;
+	} catch {
+		return undefined;
+	}
+	const { boat, boot, log, why, reason, exitCode, length, truncated, survivors } = data;
+	if (boat === "started" && typeof boot === "string" && typeof log === "string") return { boat, boot, log: printable(log) };
+	if (boat === "lost" && typeof why === "string") return { boat, why: printable(why) };
+	if (
+		boat === "end" &&
+		(reason === "exit" || reason === "timeout" || reason === "killed") &&
+		(exitCode === null || Number.isSafeInteger(exitCode)) &&
+		Number.isSafeInteger(length) &&
+		(length as number) >= 0 &&
+		typeof truncated === "boolean" &&
+		typeof survivors === "boolean"
+	) {
+		return { boat, reason, exitCode: exitCode as number | null, length: length as number, truncated, survivors };
+	}
+	return undefined;
+}
 
 export class JobClient {
 	readonly #vm: JobVm;
@@ -216,8 +243,10 @@ export class JobClient {
 		const output: Uint8Array[] = [];
 		await this.#supervisor(["running"], signal, (bytes) => output.push(bytes), () => {});
 		const commands: unknown = JSON.parse(Buffer.concat(output).toString("utf8"));
-		if (!Array.isArray(commands)) throw new Error("The job supervisor listed no jobs");
-		return commands.map(String);
+		if (!Array.isArray(commands) || !commands.every((command) => typeof command === "string")) {
+			throw new Error("The job supervisor listed no jobs");
+		}
+		return commands;
 	}
 
 	/** Remove logs in the VM that ended long enough ago and were read. */
@@ -252,8 +281,10 @@ export class JobClient {
 				onStderr: (bytes) => {
 					const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
 					pending = lines.pop() ?? "";
+					// Nothing may throw here: pi-env calls this from the connection's data handler.
 					for (const line of lines) {
-						if (line.startsWith('{"boat": ')) onControl(JSON.parse(line) as Control);
+						const message = line.startsWith('{"boat": ') ? parseControl(line) : undefined;
+						if (message) onControl(message);
 						else diagnostics = `${diagnostics}${line}\n`.slice(-4000);
 					}
 				},
@@ -269,7 +300,7 @@ export class JobClient {
 	async #install(signal: AbortSignal): Promise<void> {
 		let diagnostics = "";
 		const code = await this.#vm.run({
-			argv: ["python3", "-c", INSTALL_SCRIPT, SUPERVISOR_HASH],
+			argv: ["python3", "-I", "-S", "-c", INSTALL_SCRIPT, SUPERVISOR_HASH],
 			stdin: SUPERVISOR,
 			signal,
 			onStdout: () => {},

@@ -343,7 +343,8 @@ shows your limits and what is left.
 - `boat list` shows your VMs.
 
 `/boat rm` asks first when something would be lost: running commands, uncommitted files, commits on other branches or
-on a detached HEAD, stashes, commits you didn't deliver, or a VM it can't check. A stopped VM is resumed for the check.
+on a detached HEAD, stashes, commits you didn't deliver, or a VM it can't check, also when only the running commands
+can't be listed. A stopped VM is resumed for the check.
 Ignored files and files outside the repository are not listed. Without a UI it only deletes a VM with nothing to lose.
 It forgets the VM only after boat confirms it is gone. Commits you didn't deliver stay in `refs/boat/<vm id>/tip`.
 

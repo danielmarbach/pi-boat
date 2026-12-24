@@ -72,7 +72,11 @@ const listed = (items: readonly string[]) => [
 async function lossesInVm(session: BoatSession, { link, binding }: LiveVm): Promise<string[]> {
 	const { repoPath, branch, baseCommit, vmId } = binding;
 	const losses: string[] = [];
-	const jobs = await link.jobs.running();
+	// A VM whose supervisor can't answer may still be running commands.
+	const jobs = await link.jobs.running().catch((error: Error) => {
+		losses.push(`Running commands could not be checked: ${printable(error.message)}`);
+		return [];
+	});
 	if (jobs.length > 0) losses.push("Running commands:", ...listed(jobs));
 	await session
 		.locked(repoPath, () => collect(link, binding))

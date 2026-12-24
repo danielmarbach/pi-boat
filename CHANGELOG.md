@@ -28,7 +28,7 @@ pi-boat — what changed for them, not how it was implemented internally.
   work in the VM stays.
 - The VM's commits are collected when a session ends, and `/boat status` says how many wait for delivery.
 - `/boat rm` deletes the VM. It asks first when something would be lost: running commands, uncommitted files, other
-  branches, a detached `HEAD`, stashes, undelivered commits, or a VM it can't check. It forgets the VM only after boat
+  branches, a detached `HEAD`, stashes, undelivered commits, or a VM, or its running commands, that it can't check. It forgets the VM only after boat
   confirms that it is gone.
 - A boat session stays one when resumed without `--boat`, and so do the sessions started from it with `/new` or
   fork.

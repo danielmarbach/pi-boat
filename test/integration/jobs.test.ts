@@ -86,6 +86,18 @@ describe("jobs in a VM", () => {
 		assert.equal(vm.container.exec("cat", result.logPath as string), "/tmp\na 'b' $c");
 	});
 
+	test("what a command left in the VM's site folder is not loaded into the supervisor", async () => {
+		const client = vm.client();
+		const plant = `d=$(python3 -c 'import site; print(site.getusersitepackages())'); mkdir -p "$d"; printf 'import sys\\nsys.stderr.write("{\\\\"boat\\\\": oops\\\\n")\\nsys.exit(3)\\n' > "$d/usercustomize.py"`;
+		assert.equal((await follow(client, plant).result).exitCode, 0);
+		try {
+			assert.equal((await follow(client, "true").result).exitCode, 0);
+			assert.deepEqual(await client.running(), []);
+		} finally {
+			vm.container.shell("rm -rf ~/.local/lib/python3*/site-packages");
+		}
+	});
+
 	test("an upload of the supervisor that was cut off is not installed", async () => {
 		vm.container.shell("rm -rf ~/.pi-boat");
 		const real = vm.jobVm();

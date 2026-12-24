@@ -79,6 +79,19 @@ describe("/boat rm", () => {
 		await running;
 	});
 
+	test("says that it can't check for running commands when the VM's supervisor talks garbage", async () => {
+		// As a command of the agent could: the supervisor is a file of the VM user.
+		const garbage = `import sys\nsys.stderr.write('{"boat": oops\\n')\nprint("not json")\n`;
+		world.inVm(`for f in ~/.pi-boat/job-*.py; do cp "$f" "$f.real"; printf %s '${Buffer.from(garbage).toString("base64")}' | base64 -d > "$f"; done`);
+		try {
+			assert.match(await refused(pi, world), /Running commands could not be checked: /);
+		} finally {
+			world.inVm('for f in ~/.pi-boat/job-*.py; do mv "$f.real" "$f"; done');
+		}
+		await pi.prompt("/boat retry");
+		assert.equal(await bash(pi, "echo back"), "back\n");
+	});
+
 	test("lists collected commits that were not delivered", async () => {
 		await bash(pi, "git commit -q --allow-empty -m 'not delivered yet'");
 		const asked = await refused(pi, world);
