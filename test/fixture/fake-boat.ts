@@ -26,6 +26,8 @@ export interface FakeState {
 	/** Errors by command name; `new` can also fail after the sandbox exists. */
 	fail: Record<string, { code?: string; status?: number; error: string; afterCreate?: boolean }>;
 	unauthorized: boolean;
+	/** `delete` answers as usual, but the sandbox stays. */
+	ignoreDelete?: boolean;
 	/** Keep the container of a deleted sandbox, so that a test can look at its disk. */
 	keepContainers?: boolean;
 }
@@ -112,11 +114,13 @@ function main(directory: string, argv: string[]): number {
 			emit({ id: sandbox.id, archiveAfter: archiveAfter(sandbox) });
 			return 0;
 		case "delete":
-			if (sandbox.container && !state.keepContainers) {
-				spawnSync("docker", ["rm", "-f", sandbox.container], { stdio: "ignore" });
+			if (!state.ignoreDelete) {
+				if (sandbox.container && !state.keepContainers) {
+					spawnSync("docker", ["rm", "-f", sandbox.container], { stdio: "ignore" });
+				}
+				delete state.sandboxes[sandbox.id];
+				writeState(directory, state);
 			}
-			delete state.sandboxes[sandbox.id];
-			writeState(directory, state);
 			emit({ operation: { stage: "removing", status: "pending", targetId: sandbox.id } });
 			return 0;
 		case "exec": {

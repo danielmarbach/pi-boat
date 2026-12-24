@@ -136,15 +136,17 @@ export class BoatSession {
 	}
 
 	/**
-	 * Run something with the repository's VM, for a command of the user: the connected one, or, when preparation
-	 * failed, the recorded one, which is resumed if it is stopped.
+	 * Run something with the repository's VM, for a command of the user: over the session's connection, or, when
+	 * there is none or the VM stopped since, over a new one. A stopped VM is resumed.
 	 */
 	async withVm<T>(run: (vm: LiveVm) => Promise<T>): Promise<T> {
 		await this.#prepared;
 		const { repoPath, record } = await this.record();
 		if (!isBinding(record)) throw new Error(`No boat VM has been prepared for ${repoPath}`);
 		const live = this.live();
-		if (live?.binding.vmId === record.vmId) return run({ link: live.link, binding: record });
+		if (live?.binding.vmId === record.vmId && (await this.#running(record.vmId))) {
+			return run({ link: live.link, binding: record });
+		}
 		const { link, address } = await reconnect(
 			{
 				cli: this.cli,
@@ -162,6 +164,13 @@ export class BoatSession {
 		} finally {
 			await link.close();
 		}
+	}
+
+	#running(vmId: string): Promise<boolean> {
+		return this.cli.info(vmId).then(
+			({ state }) => state === "ready" || state === "idle",
+			() => false,
+		);
 	}
 
 	/** Record the host commit the VM's branch now starts from. */
@@ -204,6 +213,15 @@ export class BoatSession {
 		await this.#disconnect();
 		if (this.#ownedRepo !== undefined && OWNERS.get(this.#ownedRepo) === this.sessionId) OWNERS.delete(this.#ownedRepo);
 		this.#state = { kind: "failed", reason: "the session has ended" };
+	}
+
+	/** Let go of the VM, which is being removed: the tools stay blocked until `/boat retry`. */
+	async discard(reason: string): Promise<void> {
+		await this.#prepared;
+		await this.#disconnect();
+		if (this.#ownedRepo !== undefined && OWNERS.get(this.#ownedRepo) === this.sessionId) OWNERS.delete(this.#ownedRepo);
+		this.#state = { kind: "failed", reason };
+		this.#status("boat: not ready");
 	}
 
 	async #disconnect(): Promise<void> {

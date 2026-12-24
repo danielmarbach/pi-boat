@@ -4,6 +4,7 @@ start ID [--boot B] [--timeout S] --cap BYTES --cwd DIR --offset N [--ack IDS] -
 follow ID [--boot B] --offset N
 kill ID [--boot B] --offset N
 status ID
+running
 gc --max-age SECONDS [--ack IDS]
 
 start, follow and kill write the raw log from the offset to stdout and JSON control lines to stderr.
@@ -407,6 +408,29 @@ def status(job_id):
     print(json.dumps(result))
 
 
+def running():
+    """Print the commands of the jobs that have not ended."""
+    try:
+        names = os.listdir(ROOT)
+    except FileNotFoundError:
+        names = []
+    commands = []
+    for name in names:
+        state = read_state(os.path.join(ROOT, name))
+        if state is None or state["state"] == "done":
+            continue
+        if state["boot"] != boot_id() or not alive(state["pid"], state["startTime"]):
+            continue
+        command = ""
+        try:
+            with open("/proc/%d/cmdline" % state["childPid"], "rb") as file:
+                command = file.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        except (OSError, KeyError):
+            pass
+        commands.append(command or name)
+    print(json.dumps(commands))
+
+
 def collect_garbage(max_age):
     """Remove jobs that ended more than max_age seconds ago and whose output was read."""
     try:
@@ -436,7 +460,7 @@ def main():
         split = arguments.index("--")
         arguments, command = arguments[:split], arguments[split + 1 :]
     parser = argparse.ArgumentParser(prog="job.py", allow_abbrev=False)
-    parser.add_argument("action", choices=["start", "follow", "kill", "status", "gc"])
+    parser.add_argument("action", choices=["start", "follow", "kill", "status", "running", "gc"])
     parser.add_argument("id", nargs="?")
     parser.add_argument("--boot")
     parser.add_argument("--timeout", type=float)
@@ -450,6 +474,9 @@ def main():
 
     if options.action == "gc":
         collect_garbage(options.max_age)
+        return
+    if options.action == "running":
+        running()
         return
     if options.id is None:
         parser.error("a job id is required")

@@ -211,6 +211,15 @@ export class JobClient {
 		}
 	}
 
+	/** The commands of the jobs that are still running. */
+	async running(signal: AbortSignal = AbortSignal.timeout(30_000)): Promise<string[]> {
+		const output: Uint8Array[] = [];
+		await this.#supervisor(["running"], signal, (bytes) => output.push(bytes), () => {});
+		const commands: unknown = JSON.parse(Buffer.concat(output).toString("utf8"));
+		if (!Array.isArray(commands)) throw new Error("The job supervisor listed no jobs");
+		return commands.map(String);
+	}
+
 	/** Remove logs in the VM that ended long enough ago and were read. */
 	async gc(options: { maxAgeSeconds?: number; signal?: AbortSignal } = {}): Promise<void> {
 		const acknowledged = [...this.#unacknowledged];

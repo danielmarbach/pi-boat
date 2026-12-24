@@ -9,6 +9,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { collectAtClose, deliver, say, statusReport } from "./commands.ts";
 import { guardToolCall } from "./guard.ts";
+import { remove } from "./remove.ts";
 import { BoatSession } from "./session.ts";
 import { requireChildExtension } from "./subagents.ts";
 import { submitSwallowedPrompts } from "./swallowed-prompt.ts";
@@ -70,6 +71,7 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 			say(ctx, await statusReport(current));
 		},
 		deliver,
+		rm: remove,
 	};
 
 	const registerCommand = () => {
