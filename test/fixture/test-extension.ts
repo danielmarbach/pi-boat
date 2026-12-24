@@ -4,8 +4,25 @@ import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "../../node_modules/@earendil-works/pi-ai/dist/providers/faux.js";
 
-/** The text of a prompt that makes the model call these tools, one after the other. */
-export const SCRIPT = /<script>(.*?)<\/script>/s;
+/** The text of a prompt that makes the model call these tools, one after the other; greedy, for scripts in scripts. */
+export const SCRIPT = /<script>(.*)<\/script>/s;
+
+// pi-subagents runs a launch's gate and verification commands only for a child that reports like this.
+const ACCEPTED = `done
+\`\`\`acceptance-report
+${JSON.stringify({
+	criteriaSatisfied: ["criterion-1", "criterion-2"].map((id) => ({ id, status: "satisfied", evidence: "done" })),
+	changedFiles: [],
+	testsAddedOrUpdated: [],
+	commandsRun: [{ command: "true", result: "passed", summary: "ran" }],
+	validationOutput: ["ok"],
+	residualRisks: [],
+	noStagedFiles: true,
+	diffSummary: "none",
+	reviewFindings: [],
+	manualNotes: "none",
+})}
+\`\`\``;
 
 interface Message {
 	role: string;
@@ -34,7 +51,7 @@ export default function testExtension(pi: ExtensionAPI): void {
 			const next = script[done];
 			return next
 				? fauxAssistantMessage(fauxToolCall(next[0], next[1] as Record<string, unknown>), { stopReason: "toolUse" })
-				: fauxAssistantMessage("done");
+				: fauxAssistantMessage(JSON.stringify(messages).includes("acceptance-report") ? ACCEPTED : "done");
 		}),
 	);
 
