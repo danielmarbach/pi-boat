@@ -3,7 +3,6 @@
 start ID [--boot B] [--timeout S] --cap BYTES --cwd DIR --offset N [--ack IDS] -- ARGV...
 follow ID [--boot B] --offset N
 kill ID [--boot B] --offset N
-status ID
 running
 gc --max-age SECONDS [--ack IDS]
 
@@ -394,20 +393,6 @@ def acknowledge(ids):
             pass
 
 
-def status(job_id):
-    directory = job_dir(job_id)
-    state = read_state(directory)
-    if state is None:
-        result = {"state": "starting" if os.path.isdir(directory) else "unknown"}
-    elif state["state"] == "done":
-        result = state
-    elif state["boot"] != boot_id() or not alive(state["pid"], state["startTime"]):
-        result = {**state, "state": "lost"}
-    else:
-        result = state
-    print(json.dumps(result))
-
-
 def running():
     """Print the commands of the jobs that have not ended."""
     try:
@@ -460,7 +445,7 @@ def main():
         split = arguments.index("--")
         arguments, command = arguments[:split], arguments[split + 1 :]
     parser = argparse.ArgumentParser(prog="job.py", allow_abbrev=False)
-    parser.add_argument("action", choices=["start", "follow", "kill", "status", "running", "gc"])
+    parser.add_argument("action", choices=["start", "follow", "kill", "running", "gc"])
     parser.add_argument("id", nargs="?")
     parser.add_argument("--boot")
     parser.add_argument("--timeout", type=float)
@@ -480,9 +465,6 @@ def main():
         return
     if options.id is None:
         parser.error("a job id is required")
-    if options.action == "status":
-        status(options.id)
-        return
     directory = job_dir(options.id)
     if options.action == "start":
         if options.cap is None or options.cwd is None or not command:

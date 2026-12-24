@@ -249,22 +249,9 @@ describe("jobs in a VM", () => {
 		await assert.rejects(job.result, (error) => error instanceof JobLostError && /supervisor died/.test(error.message));
 	});
 
-	test("status tells running, finished, died and unknown jobs apart", async () => {
-		const status = (id: string) =>
-			(JSON.parse(vm.container.shell('python3 ~/.pi-boat/job-*.py status "$1"', id)) as { state: string }).state;
-		const client = vm.client();
-		const running = follow(client, "echo up; sleep 351");
-		await running.until(() => running.output().includes("up"));
-		const id = vm.container.shell("ls -t ~/.pi-boat/jobs | head -1").trim();
-		assert.equal(status(id), "running");
-		running.cancel();
-		assert.equal((await running.result).jobId, id);
-		assert.equal(status(id), "done");
-		const died = follow(client, "kill -KILL $PPID; sleep 1");
-		await assert.rejects(died.result, JobLostError);
-		assert.equal(status(vm.container.shell("ls -t ~/.pi-boat/jobs | head -1").trim()), "lost");
-		assert.equal(status("0".repeat(24)), "unknown");
-		assert.throws(() => status("../.."), /invalid job id/);
+	test("a job id that is not one is refused", () => {
+		const follow = 'python3 -I -S ~/.pi-boat/job-*.py follow "$1"';
+		assert.throws(() => vm.container.shell(follow, "../.."), /invalid job id/);
 	});
 
 	test("caps the log and says so", async () => {

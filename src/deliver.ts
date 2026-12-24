@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { DeliveryError, printable, readCommit, tipRef, type VmCommit } from "./commits.ts";
-import { git, isAncestor, OBJECT_ID, succeeds } from "./repo.ts";
+import { git, isAncestor, OBJECT_ID } from "./repo.ts";
 
 const run = promisify(execFile);
 const SIGNING_TIMEOUT_MS = 120_000;
@@ -224,8 +224,6 @@ export async function setDeliveryBranch(root: string, branch: string, tip: strin
 	}
 	await git(root, ["update-ref", "--no-deref", ref, tip, current ?? ""]);
 }
-
-export const headContains = (root: string, id: string) => succeeds(root, ["merge-base", "--is-ancestor", id, "HEAD"]);
 
 /** Why the current branch is not fast-forwarded to the delivery. */
 export async function fastForwardBlocker(root: string, branch: string, tip: string): Promise<string | undefined> {

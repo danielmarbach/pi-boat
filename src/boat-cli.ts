@@ -32,42 +32,16 @@ export class BoatGoneError extends BoatError {
 export class BoatUnauthorizedError extends BoatError {
 	override name = "BoatUnauthorizedError";
 }
-export class BoatPlanError extends BoatError {
-	override name = "BoatPlanError";
-}
-export class BoatLimitError extends BoatError {
-	override name = "BoatLimitError";
-}
-
-const PLAN_CODES = new Set([
-	"billing_required",
-	"plan_required",
-	"machine_class_plan_required",
-	"trial_machine_class_not_allowed",
-	"trial_saved_snapshots_not_allowed",
-]);
-const LIMIT_CODES = new Set([
-	"limit_reached",
-	"member_limit_reached",
-	"rate_limited",
-	"trial_compute_limit_reached",
-	"team_member_cap_reached",
-]);
-
 export function boatError(message: string, failure: BoatFailure): BoatError {
 	const { code = "", status } = failure;
 	const Type =
 		status === 401 || code === "unauthorized"
 			? BoatUnauthorizedError
-			: LIMIT_CODES.has(code) || status === 429
-				? BoatLimitError
-				: PLAN_CODES.has(code) || status === 402
-					? BoatPlanError
-					: status === 404 || code === "not_found" || code === "sandbox_not_found"
-						? BoatGoneError
-						: code === "machine_not_running"
-							? BoatStoppedError
-							: BoatError;
+			: status === 404 || code === "not_found" || code === "sandbox_not_found"
+				? BoatGoneError
+				: code === "machine_not_running"
+					? BoatStoppedError
+					: BoatError;
 	return new Type(message, failure);
 }
 
@@ -76,9 +50,6 @@ export interface Sandbox {
 	state: string;
 	ip: string | undefined;
 	sshEndpoint: string | undefined;
-	/** When the VM's kernel last restarted. */
-	lastReboot: string | undefined;
-	org: string | undefined;
 	visibility: string | undefined;
 	monitoring: boolean | undefined;
 }
@@ -251,8 +222,6 @@ function sandbox(data: Json): Sandbox {
 		state,
 		ip: text(data.ip),
 		sshEndpoint: text(data.sshEndpoint),
-		lastReboot: data.lastReboot ? JSON.stringify(data.lastReboot) : undefined,
-		org: data.org ? JSON.stringify(data.org) : undefined,
 		visibility: text(data.visibility),
 		monitoring: typeof data.monitoring === "boolean" ? data.monitoring : undefined,
 	};

@@ -66,13 +66,15 @@ export async function provision(context: ProvisionContext, record: VmRecord | un
 		}
 
 		progress(`connecting to ${vmId}`);
-		const { bootId, knownHostsFile, endpoint, roundTripMs, sandbox } = await reach(context, vmId, key.publicKey).catch((error: Error) => {
+		const named = (error: Error) => {
 			throw new Error(error.message.includes(vmId) ? error.message : `${error.message} (VM ${vmId})`, { cause: error });
-		});
+		};
+		const { bootId, knownHostsFile, endpoint, sandbox } = await reach(context, vmId, key.publicKey).catch(named);
 		// After a create and after a resume alike, before anything of the repository goes there.
 		const refusal = uploadRefusal(sandbox);
 		if (refusal !== undefined) throw new Error(`Nothing is uploaded to VM ${vmId}: ${refusal}. /boat rm deletes it.`);
 
+		const roundTripMs = await measureRoundTrip(endpoint, { signal }).catch(named);
 		const placement = decidePlacement({ roundTripMs, maxRoundTripMs: config.maxRoundTripMs, isNew, replacements });
 		const distance = `${vmId} is ${Math.round(roundTripMs)} ms away (maxRoundTripMs is ${config.maxRoundTripMs})`;
 		if (placement === "replace") {
@@ -99,7 +101,7 @@ export async function reconnect(context: ReachContext, vmId: string): Promise<Pr
 	return { link: new VmLink(context.cli, address), address };
 }
 
-/** Authorize the key, pin the host key, start the lease and measure the distance. */
+/** Authorize the key, pin the host key and start the lease. */
 async function reach({ cli, agentDir, config, signal }: ReachContext, vmId: string, publicKey: string) {
 	const { hostKey, bootId } = await authorizeKey(cli, vmId, publicKey, { signal, retryForMs: AUTHORIZE_TIMEOUT_MS });
 	const knownHostsFile = path.join(boatDir(agentDir), "known_hosts", vmId);
@@ -107,7 +109,7 @@ async function reach({ cli, agentDir, config, signal }: ReachContext, vmId: stri
 	const sandbox = await cli.info(vmId, { signal });
 	const endpoint = parseEndpoint(sandbox);
 	await cli.extend(vmId, config.leaseMinutes * 60, { signal });
-	return { bootId, knownHostsFile, endpoint, sandbox, roundTripMs: await measureRoundTrip(endpoint, { signal }) };
+	return { bootId, knownHostsFile, endpoint, sandbox };
 }
 
 /** Bring a recorded VM to a usable state; false when it no longer exists. */

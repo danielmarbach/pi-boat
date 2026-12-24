@@ -7,8 +7,6 @@ import {
 	BoatCli,
 	BoatError,
 	BoatGoneError,
-	BoatLimitError,
-	BoatPlanError,
 	BoatStoppedError,
 	BoatUnauthorizedError,
 	boatError,
@@ -61,14 +59,17 @@ describe("BoatCli against the fake boat", () => {
 	});
 
 	test("turns error events into typed errors", async () => {
-		for (const [failure, type] of [
-			[{ code: "trial_machine_class_not_allowed", status: 403, error: "not on the trial" }, BoatPlanError],
-			[{ code: "trial_compute_limit_reached", status: 429, error: "used up" }, BoatLimitError],
-		] as const) {
+		for (const failure of [
+			{ code: "trial_machine_class_not_allowed", status: 403, error: "not on the trial" },
+			{ code: "trial_compute_limit_reached", status: 429, error: "used up" },
+		]) {
 			fake.update((state) => {
 				state.fail.new = failure;
 			});
-			await assert.rejects(cli.create(options, () => assert.fail("nothing was created")), type);
+			await assert.rejects(
+				cli.create(options, () => assert.fail("nothing was created")),
+				(error) => error instanceof BoatError && error.code === failure.code && error.message.includes(failure.error),
+			);
 		}
 		await assert.rejects(cli.info("bx_missing"), (error) => error instanceof BoatGoneError && error.status === 404);
 		fake.update((state) => {
@@ -146,11 +147,6 @@ test("reads a failure that comes without an event", async () => {
 test("classifies the documented error codes", () => {
 	const kind = (code: string, status?: number) => boatError("x", { code, status }).constructor;
 	assert.equal(kind("unauthorized", 401), BoatUnauthorizedError);
-	assert.equal(kind("billing_required", 402), BoatPlanError);
-	assert.equal(kind("machine_class_plan_required", 403), BoatPlanError);
-	assert.equal(kind("member_limit_reached", 429), BoatLimitError);
-	assert.equal(kind("rate_limited", 429), BoatLimitError);
-	assert.equal(kind("team_member_cap_reached", 402), BoatLimitError);
 	assert.equal(kind("not_found", 404), BoatGoneError);
 	assert.equal(kind("machine_not_running", 409), BoatStoppedError);
 	assert.equal(kind("sandbox_bound", 403), BoatError);
