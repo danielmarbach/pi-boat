@@ -23,7 +23,7 @@ export interface PiOptions {
 export class PiRpc {
 	/** Dialogs and notifications pi asked the client to show. */
 	readonly ui: Json[] = [];
-	/** The answer to every confirmation. */
+	/** The answer to every confirmation, and to every choice between a safe first option and going ahead. */
 	confirm = true;
 	/** The answers to the next selections, in order; a selection without one is cancelled, as is every editor. */
 	readonly selections: string[] = [];
@@ -67,7 +67,9 @@ export class PiRpc {
 			const answer = (value: Json) => this.#write({ type: "extension_ui_response", id: message.id, ...value });
 			if (message.method === "confirm") answer({ confirmed: this.confirm });
 			if (message.method === "select") {
-				const value = this.selections.shift();
+				const [safe, ahead, ...more] = message.options as string[];
+				const yesNo = (safe === "Cancel" || safe === "Keep the VM") && more.length === 0;
+				const value = this.selections.shift() ?? (yesNo ? (this.confirm ? ahead : safe) : undefined);
 				answer(value === undefined ? { cancelled: true } : { value });
 			}
 			if (message.method === "editor") answer({ cancelled: true });

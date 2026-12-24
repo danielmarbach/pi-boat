@@ -71,7 +71,7 @@ notices, tells you, and sends it anyway.
 1. pi-boat checks the repository: it has a commit, a branch is checked out, it isn't a shallow clone and it isn't in a
    temporary folder.
 2. It reads the configuration.
-3. It shows what it is about to do and asks: the repository and branch, the remote, the machine size, the lease, the
+3. It shows what it is about to do and asks, with Cancel preselected: the repository and branch, the remote, the machine size, the lease, the
    round trip limit, the setup script, the skills it uploads with their number of files and size, and the tools it
    blocks. It also says when you have uncommitted changes, which are not uploaded. It asks again when the configuration,
    the setup script or the content of an uploaded skill changes. Without a UI (`pi -p`), add `--boat-yes`.
@@ -233,7 +233,8 @@ yourself.
 ### Signing
 
 pi-boat follows your git config. It signs if `user.signingkey` is set or `commit.gpgsign` is `true` (or, for SSH
-signing, `gpg.ssh.defaultKeyCommand` is set). Otherwise it asks before it delivers unsigned. If signing fails, nothing
+signing, `gpg.ssh.defaultKeyCommand` is set). Otherwise it asks before it delivers unsigned, with Cancel
+preselected. If signing fails, nothing
 is delivered.
 
 SSH signing, for example:
@@ -350,7 +351,7 @@ shows your limits and what is left.
 - To delete it: `/boat rm`. There is one VM per repository, so do this in each repository you are done with.
 - `boat list` shows your VMs.
 
-`/boat rm` asks first when something would be lost: running commands, uncommitted files, commits on other branches or
+`/boat rm` asks first, with keeping the VM preselected, when something would be lost: running commands, uncommitted files, commits on other branches or
 on a detached HEAD, stashes, commits you didn't deliver, or a VM it can't check, also when only the running commands
 can't be listed. A stopped VM is resumed for the check.
 Ignored files and files outside the repository are not listed. Without a UI it only deletes a VM with nothing to lose.

@@ -15,7 +15,8 @@ const run = async (pi: PiRpc, command: string) => {
 const boatCalls = (world: World, verb: string) =>
 	existsSync(path.join(world.directory, "calls.jsonl")) ? world.boat.calls().filter((call) => call[0] === verb) : [];
 
-const confirmations = (pi: PiRpc) => pi.ui.filter((request) => request.method === "confirm").map((request) => String(request.message));
+/** The approval dialogs of the upload. */
+const confirmations = (pi: PiRpc) => pi.ui.filter((request) => String(request.title).startsWith("Upload ")).map((request) => String(request.title));
 
 const notifications = (pi: PiRpc) => pi.ui.filter((request) => request.method === "notify").map((request) => String(request.message));
 
@@ -68,6 +69,8 @@ describe("approval", () => {
 		const pi = world.pi();
 		pi.confirm = false;
 		const result = await run(pi, "echo ran > sentinel.txt");
+		// Enter takes the first option.
+		assert.deepEqual(pi.ui.find((request) => request.method === "select")?.options, ["Cancel", "Upload"]);
 		assert.equal(result.isError, true);
 		assert.match(result.text, /Not approved: no VM was created and nothing was uploaded/);
 		assert.equal(world.boat.calls().length, before);

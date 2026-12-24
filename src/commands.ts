@@ -105,9 +105,13 @@ export async function deliver(session: BoatSession, ctx: ExtensionContext): Prom
 			await ctx.ui.editor("Messages and diffs of the commits; changes made here are ignored", await commitsWithDiffs(root, base, vmTip));
 		}
 		const signing = await signingSetup(root);
+		const UNSIGNED = "Deliver unsigned";
 		if (
 			!signing.sign &&
-			!(await ctx.ui.confirm("Deliver unsigned?", "Your git config has no user.signingkey and commit.gpgsign is not set."))
+			(await ctx.ui.select("Deliver unsigned?\nYour git config has no key to sign with and does not set commit.gpgsign.", [
+				CANCEL,
+				UNSIGNED,
+			])) !== UNSIGNED
 		) {
 			say(ctx, "Nothing was delivered.");
 			return;

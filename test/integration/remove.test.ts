@@ -7,7 +7,8 @@ import type { PiRpc } from "../fixture/pi-rpc.ts";
 import { World } from "../fixture/world.ts";
 
 const notifications = (pi: PiRpc) => pi.ui.filter((request) => request.method === "notify").map((request) => String(request.message));
-const confirmations = (pi: PiRpc) => pi.ui.filter((request) => request.method === "confirm").map((request) => `${request.title}\n${request.message}`);
+/** The questions whether to remove the VM. */
+const confirmations = (pi: PiRpc) => pi.ui.filter((request) => String(request.title).startsWith("Remove VM ")).map((request) => String(request.title));
 
 const bash = async (pi: PiRpc, command: string) => {
 	const [result] = await pi.run(["bash", { command }]);
@@ -31,6 +32,8 @@ async function refused(pi: PiRpc, world: World): Promise<string> {
 	assert.equal(records(world).length, 1);
 	const asked = confirmations(pi).slice(from);
 	assert.equal(asked.length, 1, notifications(pi).slice(-3).join("\n"));
+	// Enter takes the first option.
+	assert.deepEqual(pi.ui.findLast((request) => request.method === "select")?.options, ["Keep the VM", "Remove the VM"]);
 	return asked[0] as string;
 }
 

@@ -417,7 +417,9 @@ export class BoatSession {
 			`Blocked tools: ${config.exclude.join(", ")}`,
 			...(repo.dirty ? [dirty] : []),
 		].join("\n");
-		if (!(await this.#ctx.ui.confirm("Upload this repository to a boat VM?", printable(summary), { signal }))) {
+		// Not a confirmation: that preselects Yes, so Enter would upload.
+		const question = `Upload this repository to a boat VM?\n${printable(summary)}`;
+		if ((await this.#ctx.ui.select(question, ["Cancel", "Upload"], { signal })) !== "Upload") {
 			throw new Error("Not approved: no VM was created and nothing was uploaded");
 		}
 		await storeApproval(this.agentDir, repo.root, hash);

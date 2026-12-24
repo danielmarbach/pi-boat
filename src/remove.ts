@@ -146,7 +146,8 @@ export async function remove(session: BoatSession, ctx: ExtensionContext): Promi
 			say(ctx, `pi-boat: VM ${vmId} was not removed, this would be lost:\n${lost}\nRun /boat rm in pi to confirm it.`, "error");
 			return;
 		}
-		if (!(await ctx.ui.confirm(`Remove VM ${vmId}? This would be lost:`, lost))) {
+		const choice = await ctx.ui.select(`Remove VM ${vmId}? This would be lost:\n${lost}`, ["Keep the VM", "Remove the VM"]);
+		if (choice !== "Remove the VM") {
 			say(ctx, "The VM was not removed.");
 			return;
 		}
