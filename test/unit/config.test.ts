@@ -56,8 +56,9 @@ describe("parseConfig", () => {
 
 describe("loadConfig", () => {
 	let directory: string;
-	const load = (projectTrusted: boolean) =>
+	const loaded = (projectTrusted: boolean) =>
 		loadConfig({ repoRoot: path.join(directory, "repo"), agentDir: path.join(directory, "agent"), projectTrusted });
+	const load = async (projectTrusted: boolean) => (await loaded(projectTrusted)).config;
 	const write = async (file: string, value: unknown) => {
 		await mkdir(path.dirname(path.join(directory, file)), { recursive: true });
 		await writeFile(path.join(directory, file), typeof value === "string" ? value : JSON.stringify(value));
@@ -92,6 +93,31 @@ describe("loadConfig", () => {
 			skills: ["a", "b", "c"],
 			exclude: [...DEFAULT_EXCLUDE, "x", "y"],
 		});
+	});
+
+	test("without an approval, leaves out what the project asks to upload or spend", async () => {
+		await write("agent/boat.json", { machine: "small", leaseMinutes: 30, skills: ["a"] });
+		await write("repo/.pi/boat.json", {
+			machine: "xlarge",
+			leaseMinutes: 43200,
+			maxRoundTripMs: 0.001,
+			setup: "s.sh",
+			skills: ["*"],
+			exclude: ["y"],
+		});
+		const { unapproved, requested } = await loaded(true);
+		assert.deepEqual(unapproved, {
+			machine: "small",
+			leaseMinutes: 30,
+			maxRoundTripMs: 60,
+			setup: "s.sh",
+			skills: ["a"],
+			exclude: [...DEFAULT_EXCLUDE, "y"],
+		});
+		assert.deepEqual(requested, ["skills", "machine", "leaseMinutes", "maxRoundTripMs"]);
+
+		await write("repo/.pi/boat.json", { machine: "small", skills: ["a"] });
+		assert.deepEqual((await loaded(true)).requested, []);
 	});
 
 	test("ignores the project file of an untrusted project", async () => {

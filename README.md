@@ -71,9 +71,10 @@ notices, tells you, and sends it anyway.
 1. pi-boat checks the repository: it has a commit, a branch is checked out, it isn't a shallow clone and it isn't in a
    temporary folder.
 2. It reads the configuration.
-3. It shows what it is about to do and asks: the repository and branch, the remote, the machine size, the setup script,
-   the skills it uploads and the tools it blocks. It also says when you have uncommitted changes, which are not
-   uploaded. It asks again when any of this changes. Without a UI (`pi -p`), add `--boat-yes`.
+3. It shows what it is about to do and asks: the repository and branch, the remote, the machine size, the lease, the
+   round trip limit, the setup script, the skills it uploads with their number of files and size, and the tools it
+   blocks. It also says when you have uncommitted changes, which are not uploaded. It asks again when the configuration,
+   the setup script or the content of an uploaded skill changes. Without a UI (`pi -p`), add `--boat-yes`.
 4. It creates a VM named `pi-boat-<folder>-<hash>`, without your account's environment variables and without boat's
    monitoring.
 5. It creates an SSH key of its own, authorizes it in the VM and pins the VM's host key.
@@ -134,6 +135,11 @@ The project's value wins for single values. `skills` and `exclude` are the two l
 `ctx_batch`, `ctx_index` and `ctx_upgrade` are always blocked, because they run code on your machine. Unknown keys are
 errors. Names in `skills` and `exclude` are made of letters, digits, `_`, `.`, `:`, `-` and `*`; `setup` has no control
 characters.
+
+A project can ask for `skills` of yours, a `machine`, a `leaseMinutes` and a `maxRoundTripMs`, and you see all of them
+before you approve. `--boat-yes` approves without showing anything, so it ignores these four from `.pi/boat.json` and
+says so, unless you approved exactly this configuration interactively before. Your own `boat.json` still applies, as do
+the project's `setup` and `exclude`.
 
 ## Setting up the VM
 
@@ -286,8 +292,8 @@ pi-boat keeps the agent's commands off your machine. It is not a complete sandbo
   locally. It can't know what every extension does. An extension loaded before pi-boat that handles `!` takes it over,
   and pi-boat doesn't notice.
 - **`.pi/boat.json` applies without a trust question** if it is the only pi file in the repository, because pi doesn't
-  ask about it. The approval dialog shows what it asks for, including skills of yours to upload. Don't use
-  `--boat-yes` in a repository you don't trust.
+  ask about it. The approval dialog shows what it asks for, including skills of yours to upload. `--boat-yes` ignores
+  what it asks to upload or spend, but still uploads the repository and runs its setup script in the VM.
 - **What the VM says is only text.** pi-boat shows messages, errors and dialogs with control characters written out
   (`<U+001B>`), so output of the VM or a file of the repository can't steer your terminal.
 - **Outbound traffic isn't limited.** Code in the VM can reach the internet, and so send your code anywhere.

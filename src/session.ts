@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, formatSize, getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
 	type Binding,
 	isApproved,
@@ -14,7 +14,7 @@ import {
 } from "./binding.ts";
 import { BoatCli } from "./boat-cli.ts";
 import { printable } from "./commits.ts";
-import { type BoatConfig, DEFAULT_EXCLUDE, loadConfig, matchesGlob } from "./config.ts";
+import { type BoatConfig, DEFAULT_EXCLUDE, type LoadedConfig, loadConfig, matchesGlob } from "./config.ts";
 import { VmLink } from "./link.ts";
 import { provision, reconnect } from "./provision.ts";
 import { committedFile, inspectRepo, type Repo, repoRoot } from "./repo.ts";
@@ -248,15 +248,13 @@ export class BoatSession {
 		if (!trusted && existsSync(path.join(repo.root, ".pi", "boat.json"))) {
 			this.#say("pi-boat: .pi/boat.json is ignored because the project is not trusted", "warning");
 		}
-		const config = await loadConfig({ repoRoot: repo.root, agentDir: this.agentDir, projectTrusted: trusted });
-		this.#exclude = config.exclude;
-		const setup = config.setup === undefined ? undefined : await committedFile(repo.root, repo.head, config.setup);
-		if (config.setup !== undefined && setup === undefined) {
-			throw new Error(`The setup script ${config.setup} is not a committed file`);
-		}
-		const skills = await this.#selectedSkills(config, repo.root);
+		const loaded = await loadConfig({ repoRoot: repo.root, agentDir: this.agentDir, projectTrusted: trusted });
+		this.#exclude = loaded.config.exclude;
+		const script = loaded.config.setup;
+		const setup = script === undefined ? undefined : await committedFile(repo.root, repo.head, script);
+		if (script !== undefined && setup === undefined) throw new Error(`The setup script ${script} is not a committed file`);
 		signal.throwIfAborted();
-		await this.#approve(repo, config, setup, skills, signal);
+		const { config, skills } = await this.#approve(repo, loaded, setup, signal);
 
 		this.#ownedRepo = repo.root;
 		OWNERS.set(repo.root, this.sessionId);
@@ -365,36 +363,57 @@ export class BoatSession {
 			.getCommands()
 			.filter((command) => command.source === "skill")
 			.map((command) => ({ name: command.name.replace(/^skill:/, ""), filePath: command.sourceInfo.path }))
-			.filter((skill) => matchesGlob(config.skills, skill.name));
+			.filter((skill) => matchesGlob(config.skills, skill.name))
+			.sort((a, b) => (a.name < b.name ? -1 : 1));
 		return Promise.all(skills.map((skill) => planSkillUpload(skill, { repoRoot: root, agentDir: this.agentDir })));
 	}
 
+	/** The configuration and the skills to prepare the VM with, once that is approved. */
 	async #approve(
 		repo: Repo,
-		config: BoatConfig,
+		{ config, unapproved, requested }: LoadedConfig,
 		setup: string | undefined,
-		skills: SkillUpload[],
 		signal: AbortSignal,
-	): Promise<void> {
-		for (const skipped of skills.flatMap((skill) => skill.skipped)) this.#say(`pi-boat: not uploaded: ${skipped}`, "warning");
-		const uploaded = skills.filter((skill) => skill.files.length > 0).map((skill) => `${skill.name} (${skill.folder})`);
+	): Promise<{ config: BoatConfig; skills: SkillUpload[] }> {
+		const skills = await this.#selectedSkills(config, repo.root);
+		const uploaded = skills.filter((skill) => skill.files.length > 0);
+		const contents = uploaded.map(({ name, folder, files }) => [name, folder, files.map((file) => [file.target, file.sha256, file.executable])]);
 		const hash = createHash("sha256")
-			.update(JSON.stringify([repo.root, config, setup ?? null, uploaded]))
+			.update(JSON.stringify([repo.root, config, setup ?? null, contents]))
 			.digest("hex");
 		const dirty = "Uncommitted changes are not uploaded.";
-		if (this.#pi.getFlag("boat-yes") === true || (await isApproved(this.agentDir, repo.root, hash))) {
+		const approved = await isApproved(this.agentDir, repo.root, hash);
+		if (approved || this.#pi.getFlag("boat-yes") === true) {
 			if (repo.dirty) this.#say(`pi-boat: ${dirty}`, "warning");
-			return;
+			if (approved || requested.length === 0) {
+				this.#saySkipped(skills);
+				return { config, skills };
+			}
+			this.#say(
+				`pi-boat: --boat-yes does not approve what .pi/boat.json asks for, so its ${requested.join(", ")} ` +
+					`${requested.length === 1 ? "is" : "are"} ignored. Run pi --boat once without --boat-yes to approve.`,
+				"warning",
+			);
+			const reduced = await this.#selectedSkills(unapproved, repo.root);
+			this.#saySkipped(reduced);
+			return { config: unapproved, skills: reduced };
 		}
+		this.#saySkipped(skills);
 		if (!this.#ctx.hasUI) {
 			throw new Error("Uploading this repository needs your approval: run pi --boat interactively once, or add --boat-yes");
 		}
+		const listed = uploaded.map(({ name, folder, files }) => {
+			const bytes = files.reduce((total, file) => total + file.size, 0);
+			return `\n  ${name} (${folder}): ${files.length} ${files.length === 1 ? "file" : "files"}, ${formatSize(bytes)}`;
+		});
 		const summary = [
 			`Repository: ${repo.root}, branch ${repo.branch}`,
 			`Remote: ${repo.remoteUrl ?? "none"}`,
 			`Machine: ${config.machine}`,
+			`Lease: ${config.leaseMinutes} minutes`,
+			`Round trip limit: ${config.maxRoundTripMs} ms, a new VM further away is replaced`,
 			`Setup script: ${config.setup ?? "none"}`,
-			`Uploaded skills: ${uploaded.join(", ") || "none"}`,
+			`Uploaded skills:${listed.join("") || " none"}`,
 			`Blocked tools: ${config.exclude.join(", ")}`,
 			...(repo.dirty ? [dirty] : []),
 		].join("\n");
@@ -402,6 +421,11 @@ export class BoatSession {
 			throw new Error("Not approved: no VM was created and nothing was uploaded");
 		}
 		await storeApproval(this.agentDir, repo.root, hash);
+		return { config, skills };
+	}
+
+	#saySkipped(skills: readonly SkillUpload[]): void {
+		for (const skipped of skills.flatMap((skill) => skill.skipped)) this.#say(`pi-boat: not uploaded: ${skipped}`, "warning");
 	}
 
 	#status(text: string): void {

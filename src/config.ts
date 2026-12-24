@@ -94,16 +94,37 @@ function isInsideRepository(file: string): boolean {
 	return normalized !== "." && normalized !== ".." && !normalized.startsWith("../");
 }
 
+/** What a project may ask for, but only an approval of the user grants: it spends money or uploads their files. */
+const PROJECT_REQUESTS = ["skills", "machine", "leaseMinutes", "maxRoundTripMs"] as const;
+
+export interface LoadedConfig {
+	/** With everything the project asks for. */
+	config: BoatConfig;
+	/** As it applies when nobody approved what the project asks for. */
+	unapproved: BoatConfig;
+	/** The keys of the project's requests that `unapproved` leaves out. */
+	requested: string[];
+}
+
 /** `<agentDir>/boat.json` and, only for a trusted project, `.pi/boat.json`, which wins for single values. */
 export async function loadConfig(options: {
 	repoRoot: string;
 	agentDir: string;
 	projectTrusted: boolean;
-}): Promise<BoatConfig> {
+}): Promise<LoadedConfig> {
 	const user = await readConfig(path.join(options.agentDir, "boat.json"), "user");
 	const project = options.projectTrusted
 		? await readConfig(path.join(options.repoRoot, ".pi", "boat.json"), "project")
 		: {};
+	const config = mergeConfig(user, project);
+	// The setup script runs in the VM, and blocking more tools takes nothing from the user.
+	const { setup, exclude } = project;
+	const unapproved = mergeConfig(user, { ...(setup === undefined ? {} : { setup }), ...(exclude ? { exclude } : {}) });
+	const requested = PROJECT_REQUESTS.filter((key) => JSON.stringify(config[key]) !== JSON.stringify(unapproved[key]));
+	return { config, unapproved, requested };
+}
+
+function mergeConfig(user: ConfigFile, project: ConfigFile): BoatConfig {
 	const union = (...lists: (string[] | undefined)[]) => [...new Set(lists.flatMap((list) => list ?? []))];
 	return {
 		machine: project.machine ?? user.machine ?? "default",

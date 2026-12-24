@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdtemp, open, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -103,6 +103,9 @@ interface SkillFile {
 	source: string;
 	target: string;
 	executable: boolean;
+	size: number;
+	/** Of the content, so that an approval covers what the file holds. */
+	sha256: string;
 }
 
 export interface SkillUpload {
@@ -111,6 +114,19 @@ export interface SkillUpload {
 	folder: string;
 	files: SkillFile[];
 	skipped: string[];
+}
+
+const digest = (content: Buffer) => createHash("sha256").update(content).digest("hex");
+
+/** The path was resolved; a link put there since is not followed. */
+async function readRegular(file: string): Promise<Buffer> {
+	const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	try {
+		if (!(await handle.stat()).isFile()) throw new Error(`Not a regular file any more: ${file}`);
+		return await handle.readFile();
+	} finally {
+		await handle.close();
+	}
 }
 
 /** What of a skill goes to the VM: its folder, or only the file for a skill that is a single Markdown file. */
@@ -124,8 +140,9 @@ export async function planSkillUpload(skill: SkillRef, context: { repoRoot: stri
 	}
 	const add = async (source: string, target: string) => {
 		const stats = await stat(source);
-		if (stats.isFile()) upload.files.push({ source, target, executable: (stats.mode & 0o111) !== 0 });
-		else skip(target, "not a regular file");
+		if (!stats.isFile()) return skip(target, "not a regular file");
+		const content = await readRegular(source);
+		upload.files.push({ source, target, executable: (stats.mode & 0o111) !== 0, size: content.length, sha256: digest(content) });
 	};
 	if (path.basename(skill.filePath) !== "SKILL.md") {
 		await add(await realpath(skill.filePath), skill.filePath);
@@ -164,6 +181,7 @@ export async function planSkillUpload(skill: SkillRef, context: { repoRoot: stri
 		}
 	};
 	await walk(root, folder);
+	upload.files.sort((a, b) => (a.target < b.target ? -1 : 1));
 	return upload;
 }
 
@@ -171,14 +189,9 @@ export async function uploadSkill(link: VmLink, skill: SkillUpload, signal: Abor
 	if (skill.files.length === 0) return;
 	await ownFolder(link, skill.folder, signal);
 	for (const file of skill.files) {
-		// The path was resolved above; a link put there since is not followed.
-		const handle = await open(file.source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-		try {
-			if (!(await handle.stat()).isFile()) throw new Error(`Not a regular file any more: ${file.source}`);
-			await link.writeFile(file.target, await handle.readFile(), signal);
-		} finally {
-			await handle.close();
-		}
+		const content = await readRegular(file.source);
+		if (digest(content) !== file.sha256) throw new Error(`The skill file ${file.source} changed, /boat retry asks again`);
+		await link.writeFile(file.target, content, signal);
 	}
 	const executables = skill.files.filter((file) => file.executable).map((file) => file.target);
 	if (executables.length > 0) await link.script('chmod +x -- "$@"', executables, signal);

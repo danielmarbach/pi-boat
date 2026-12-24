@@ -99,6 +99,61 @@ describe("approval", () => {
 	});
 });
 
+describe("what a project asks for", () => {
+	let world: World;
+	const skillFile = () => path.join(world.agentDir, "skills", "picked", "data.txt");
+	before(async () => {
+		world = await World.start({
+			config: { skills: ["picked"], machine: "xlarge", leaseMinutes: 43200, maxRoundTripMs: 5000 },
+		});
+		world.write(path.join(path.dirname(skillFile()), "SKILL.md"), "---\nname: picked\ndescription: picked\n---\n");
+		world.write(skillFile(), "first\n");
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	const uploaded = () => world.inVm(`cat "${skillFile()}" 2>/dev/null || echo not uploaded`);
+	const created = () => boatCalls(world, "new").at(-1)?.join(" ") ?? "";
+	const lastExtend = () => boatCalls(world, "extend").at(-1)?.join(" ") ?? "";
+
+	test("--boat-yes ignores it and says so, until it was approved; a changed skill file asks again", async () => {
+		const ignored = await world.print(["--boat-yes", "-p", script(["bash", { command: "true" }])]);
+		assert.equal(ignored.code, 0, ignored.stderr);
+		assert.match(ignored.stderr, /its skills, machine, leaseMinutes, maxRoundTripMs are ignored/);
+		assert.match(created(), /--type default --ttl 7200 /);
+		assert.equal(uploaded(), "not uploaded\n");
+
+		let pi = world.pi(["--boat"]);
+		await run(pi, "true");
+		assert.match(
+			confirmations(pi)[0] ?? "",
+			/Machine: xlarge\nLease: 43200 minutes\nRound trip limit: 5000 ms.*\nUploaded skills:\n {2}picked \(.*\): 2 files, \d+B/s,
+		);
+		assert.equal(uploaded(), "first\n");
+		await pi.close();
+
+		pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "true");
+		assert.ok(!notifications(pi).some((text) => text.includes("ignored")));
+		assert.match(lastExtend(), /--ttl 2592000 /);
+		await pi.close();
+
+		world.write(skillFile(), "second\n");
+		pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "true");
+		assert.ok(notifications(pi).some((text) => text.includes("are ignored")));
+		assert.equal(uploaded(), "first\n");
+		await pi.close();
+
+		pi = world.pi(["--boat"]);
+		await run(pi, "true");
+		assert.equal(confirmations(pi).length, 1);
+		assert.equal(uploaded(), "second\n");
+		await pi.close();
+	});
+});
+
 describe("between two sessions", () => {
 	let world: World;
 	before(async () => {
