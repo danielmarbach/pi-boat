@@ -4,6 +4,8 @@ import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs
 import path from "node:path";
 
 export interface FakeSandbox {
+	/** Fields that `info` answers differently. */
+	info?: { monitoring?: boolean; visibility?: string };
 	id: string;
 	/** `ready` and `idle` are usable, `stopped` is not. */
 	state: string;
@@ -22,7 +24,7 @@ export interface FakeSandbox {
 export interface FakeState {
 	sandboxes: Record<string, FakeSandbox>;
 	/** What `new` creates next. */
-	next: Pick<FakeSandbox, "id" | "endpoints" | "container">[];
+	next: Pick<FakeSandbox, "id" | "endpoints" | "container" | "info">[];
 	/** Errors by command name; `new` can also fail after the sandbox exists. */
 	fail: Record<string, { code?: string; status?: number; error: string; afterCreate?: boolean }>;
 	unauthorized: boolean;
@@ -192,6 +194,7 @@ function view(sandbox: FakeSandbox) {
 		name: sandbox.name,
 		ttlSeconds: sandbox.ttlSeconds,
 		archiveAfter: archiveAfter(sandbox),
+		...sandbox.info,
 	};
 }
 

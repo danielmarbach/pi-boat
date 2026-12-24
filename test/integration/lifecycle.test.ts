@@ -333,3 +333,30 @@ describe("text from the VM and the repository", () => {
 		await approved.close();
 	});
 });
+
+describe("a VM that boat watches or shares", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start();
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("gets nothing of the repository", async () => {
+		for (const [info, reason] of [
+			[{ monitoring: true }, /monitoring is off/],
+			[{ visibility: "shared" }, /"shared", not private/],
+		] as const) {
+			world.boat.update((state) => {
+				for (const vm of [...state.next, ...Object.values(state.sandboxes)]) vm.info = info;
+			});
+			const pi = world.pi(["--boat", "--boat-yes"]);
+			const result = await run(pi, "true");
+			assert.match(result.text, /Nothing is uploaded to VM bx_test0001/);
+			assert.match(result.text, reason);
+			await pi.close();
+			assert.equal(world.inVm(`test -e "${world.repo}" || test -e ~/.pi-boat || echo nothing uploaded`), "nothing uploaded\n");
+		}
+	});
+});

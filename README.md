@@ -76,7 +76,8 @@ notices, tells you, and sends it anyway.
    blocks. It also says when you have uncommitted changes, which are not uploaded. It asks again when the configuration,
    the setup script or the content of an uploaded skill changes. Without a UI (`pi -p`), add `--boat-yes`.
 4. It creates a VM named `pi-boat-<folder>-<hash>`, without your account's environment variables and without boat's
-   monitoring.
+   monitoring. It uploads nothing unless boat confirms that monitoring is off and, where boat says, that the VM is
+   private.
 5. It creates an SSH key of its own, authorizes it in the VM and pins the VM's host key.
 6. It measures the round trip. A new VM that is too far away is replaced, at most three times.
 7. It uploads your current branch, and the tags merged into it, as a git bundle.
@@ -378,6 +379,7 @@ It forgets the VM only after boat confirms it is gone. Commits you didn't delive
 | `boat ... could not be run` | Install the `boat` CLI and put it on your `PATH` |
 | `VM bx_... is stopped. Run /boat retry.` | `/boat retry` resumes it |
 | `boat does not know the VM ... of this repository` | It was deleted, or boat is signed in to another account. In the second case, switch back before the new VM is used. Commits you didn't deliver stay in the ref it names |
+| `Nothing is uploaded to VM ...` | boat reports monitoring on, or a VM others in your organization can use. `/boat rm`, then check your boat settings |
 | `The job is lost: ... It was not started again.` | The VM restarted or the command's supervisor died. Check what the command did before you run it again |
 | `Cancellation is unconfirmed, the command may still be running` | Check in the VM with `ps`, or stop the VM |
 | `The VM holds the branch ...` | Switch back to that branch, or `/boat rm` |

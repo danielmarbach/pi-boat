@@ -14,6 +14,7 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 - `pi --boat` runs `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `!` and `!!` in a boat VM, at the same
   path as your checkout. What is committed on your branch is uploaded; uncommitted changes are not.
+- Code is only uploaded to a VM that boat reports as unmonitored and, where it says, private.
 - Before anything is uploaded or a VM is created, pi-boat shows what it will send and asks. In this dialog, the one of
   `/boat rm` and the one before an unsigned delivery, Enter takes the safe choice. `--boat-yes` approves
   without asking and implies `--boat`. It doesn't approve what a project's `.pi/boat.json` asks to upload or spend

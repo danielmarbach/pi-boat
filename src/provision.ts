@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { type Binding, boatDir, isBinding, removeRecord, type VmRecord, writeRecord } from "./binding.ts";
-import { type BoatCli, BoatGoneError } from "./boat-cli.ts";
+import { type BoatCli, BoatGoneError, uploadRefusal } from "./boat-cli.ts";
 import { tipRef } from "./commits.ts";
 import type { BoatConfig } from "./config.ts";
 import { collectedUndelivered } from "./deliver.ts";
@@ -66,9 +66,12 @@ export async function provision(context: ProvisionContext, record: VmRecord | un
 		}
 
 		progress(`connecting to ${vmId}`);
-		const { bootId, knownHostsFile, endpoint, roundTripMs } = await reach(context, vmId, key.publicKey).catch((error: Error) => {
+		const { bootId, knownHostsFile, endpoint, roundTripMs, sandbox } = await reach(context, vmId, key.publicKey).catch((error: Error) => {
 			throw new Error(error.message.includes(vmId) ? error.message : `${error.message} (VM ${vmId})`, { cause: error });
 		});
+		// After a create and after a resume alike, before anything of the repository goes there.
+		const refusal = uploadRefusal(sandbox);
+		if (refusal !== undefined) throw new Error(`Nothing is uploaded to VM ${vmId}: ${refusal}. /boat rm deletes it.`);
 
 		const placement = decidePlacement({ roundTripMs, maxRoundTripMs: config.maxRoundTripMs, isNew, replacements });
 		const distance = `${vmId} is ${Math.round(roundTripMs)} ms away (maxRoundTripMs is ${config.maxRoundTripMs})`;
@@ -101,9 +104,10 @@ async function reach({ cli, agentDir, config, signal }: ReachContext, vmId: stri
 	const { hostKey, bootId } = await authorizeKey(cli, vmId, publicKey, { signal, retryForMs: AUTHORIZE_TIMEOUT_MS });
 	const knownHostsFile = path.join(boatDir(agentDir), "known_hosts", vmId);
 	await writeKnownHosts(knownHostsFile, vmId, hostKey);
-	const endpoint = parseEndpoint(await cli.info(vmId, { signal }));
+	const sandbox = await cli.info(vmId, { signal });
+	const endpoint = parseEndpoint(sandbox);
 	await cli.extend(vmId, config.leaseMinutes * 60, { signal });
-	return { bootId, knownHostsFile, endpoint, roundTripMs: await measureRoundTrip(endpoint, { signal }) };
+	return { bootId, knownHostsFile, endpoint, sandbox, roundTripMs: await measureRoundTrip(endpoint, { signal }) };
 }
 
 /** Bring a recorded VM to a usable state; false when it no longer exists. */

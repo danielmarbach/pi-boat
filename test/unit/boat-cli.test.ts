@@ -12,6 +12,7 @@ import {
 	BoatStoppedError,
 	BoatUnauthorizedError,
 	boatError,
+	uploadRefusal,
 	vmProblem,
 } from "../../src/boat-cli.ts";
 import { type FakeBoat, installFakeBoat } from "../fixture/fake-boat-install.ts";
@@ -153,4 +154,13 @@ test("classifies the documented error codes", () => {
 	assert.equal(kind("not_found", 404), BoatGoneError);
 	assert.equal(kind("machine_not_running", 409), BoatStoppedError);
 	assert.equal(kind("sandbox_bound", 403), BoatError);
+});
+
+test("uploads only into a VM that boat says is unmonitored and private", () => {
+	const refusal = (monitoring: boolean | undefined, visibility?: string) => uploadRefusal({ monitoring, visibility });
+	assert.equal(refusal(false), undefined);
+	assert.equal(refusal(false, "private"), undefined);
+	assert.match(refusal(true) ?? "", /monitoring is off/);
+	assert.match(refusal(undefined) ?? "", /monitoring is off/);
+	assert.match(refusal(false, "shared") ?? "", /"shared", not private/);
 });

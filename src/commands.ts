@@ -1,5 +1,6 @@
 // What `/boat` does with the commits of the VM.
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { uploadRefusal } from "./boat-cli.ts";
 import { commitsWithDiffs, diffStat, printable, readRange, riskyPaths } from "./commits.ts";
 import {
 	deliveryBranch,
@@ -146,6 +147,12 @@ export async function deliver(session: BoatSession, ctx: ExtensionContext): Prom
 			if (blocked !== undefined) return notForwarded(blocked);
 		}
 		await session.locked(root, async () => {
+			// The VM may have been resumed for this delivery, and the delivered commits are uploaded to it.
+			const refusal = uploadRefusal(await session.cli.info(vmId));
+			if (refusal !== undefined) {
+				say(ctx, `The VM's branch was not moved to the delivered commits, nothing is uploaded to it: ${refusal}.`, "warning");
+				return;
+			}
 			try {
 				await adoptDelivered(link, binding, vmTip, tip);
 			} catch (error) {

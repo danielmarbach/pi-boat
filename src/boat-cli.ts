@@ -83,6 +83,13 @@ export interface Sandbox {
 	monitoring: boolean | undefined;
 }
 
+/** Why no code goes into this VM: pi-boat asks for one without monitoring, billed personally, and boat has to agree. */
+export function uploadRefusal({ monitoring, visibility }: Pick<Sandbox, "monitoring" | "visibility">): string | undefined {
+	if (monitoring !== false) return "boat does not say that its monitoring is off";
+	if (visibility !== undefined && visibility !== "private") return `its visibility is ${JSON.stringify(visibility)}, not private`;
+	return undefined;
+}
+
 export interface ExecResult {
 	exitCode: number;
 	stdout: string;
