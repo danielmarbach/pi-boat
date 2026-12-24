@@ -20,5 +20,7 @@ pi-boat — what changed for them, not how it was implemented internally.
 - `.pi/boat.json` and `<agentDir>/boat.json` set the machine size, lease, round trip limit, setup script, uploaded
   skills and blocked tools.
 - `/boat status` and `/boat retry`.
+- A boat session stays one when resumed without `--boat`, and so do the sessions started from it with `/new` or
+  fork.
 - With `pi-subagents`, children run in the same VM. Launch options and subagent tools that would run commands or
   write files on your machine are blocked.

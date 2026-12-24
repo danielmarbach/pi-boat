@@ -167,7 +167,7 @@ describe("resume, /new and fork", () => {
 		assert.equal((await pi.bash(where)).output, `${expected}\n`);
 	};
 
-	test("a boat session stays one without the flag, in a fork and after /new with the flag", async () => {
+	test("a boat session stays one without the flag, in a fork and after /new", async () => {
 		let pi = world.pi();
 		await inVm(pi);
 		const { sessionFile } = (await pi.send({ type: "get_state" })) as { sessionFile: string };
@@ -180,15 +180,25 @@ describe("resume, /new and fork", () => {
 		const { messages } = (await pi.send({ type: "get_fork_messages" })) as { messages: { entryId: string }[] };
 		await pi.send({ type: "fork", entryId: messages.at(-1)?.entryId });
 		await inVm(pi);
-		// A new session has neither the flag nor the marker: it is an ordinary local one.
+		// Twice in a row: pi has not written the first of these sessions when the second one starts.
 		await pi.send({ type: "new_session" });
-		await inVm(pi, "on-host");
+		await pi.send({ type: "new_session" });
+		await inVm(pi);
 		await pi.send({ type: "switch_session", sessionPath: sessionFile });
 		await inVm(pi);
 		await pi.close();
 
 		pi = world.pi(["--fork", sessionFile]);
 		await inVm(pi);
+		await pi.close();
+	});
+
+	test("a session without the flag and the marker stays local, also after /new", async () => {
+		const pi = world.pi([]);
+		await inVm(pi, "on-host");
+		await pi.send({ type: "new_session" });
+		await pi.send({ type: "new_session" });
+		await inVm(pi, "on-host");
 		await pi.close();
 	});
 });

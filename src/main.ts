@@ -109,8 +109,6 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 			}
 			let unguarded: Error | undefined;
 			if (!connectOnly) {
-				const marked = ctx.sessionManager.getEntries().some((entry) => entry.type === "custom" && entry.customType === "boat");
-				if (!marked) pi.appendEntry("boat", { version: 1 });
 				try {
 					registration = await requireChildExtension(pi, current.sessionId);
 				} catch (error) {

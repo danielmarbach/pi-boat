@@ -11,14 +11,26 @@ export default async function piBoat(pi: ExtensionAPI): Promise<void> {
 	let guards: Guards | undefined;
 	let failure = "it is still loading";
 	const reason = () => `pi-boat failed to load, and nothing runs on your machine instead: ${failure}`;
-	const isBoatSession = (ctx: ExtensionContext) =>
-		pi.getFlag("boat") === true ||
+	const marked = (ctx: ExtensionContext) =>
 		ctx.sessionManager.getEntries().some((entry) => entry.type === "custom" && entry.customType === "boat");
+	const isBoatSession = (ctx: ExtensionContext) => pi.getFlag("boat") === true || marked(ctx);
 
-	pi.on("session_start", async (_event, ctx) => {
-		if (!isBoatSession(ctx)) return;
+	pi.on("session_start", async (event, ctx) => {
+		// A file next to each boat session file: pi writes the session itself only once the model has answered,
+		// so for `/new` and fork the previous session may not be readable.
+		const fs = process.getBuiltinModule("node:fs");
+		const inherited =
+			(event.reason === "new" || event.reason === "fork") &&
+			event.previousSessionFile !== undefined &&
+			fs.existsSync(`${event.previousSessionFile}.boat`);
+		if (!inherited && !isBoatSession(ctx)) return;
+		if (!marked(ctx)) pi.appendEntry("boat", { version: 1 });
 		if (guards) await guards.start(ctx);
 		else ctx.ui.notify(reason(), "error");
+		const file = ctx.sessionManager.getSessionFile();
+		if (!file) return;
+		fs.mkdirSync(process.getBuiltinModule("node:path").dirname(file), { recursive: true });
+		fs.writeFileSync(`${file}.boat`, "", { mode: 0o600 });
 	});
 	pi.on("tool_call", (event, ctx) => {
 		if (!isBoatSession(ctx)) return;
