@@ -297,13 +297,15 @@ export class BoatSession {
 			// A replaced or recreated VM starts from nothing, whatever the old one had.
 			const same = previous?.vmId === address.vmId ? previous : undefined;
 			this.#status("boat: uploading the code");
-			await uploadCode(link, repo, same?.baseCommit, signal);
+			const baseCommit = await uploadCode(link, repo, same?.baseCommit, signal);
+			// Recorded at once: preparation can still fail, and the record must not point before this upload.
+			if (same) await writeRecord(this.agentDir, { ...same, ...address, baseCommit });
 			await ownFolder(link, this.#ctx.cwd, signal);
 			const binding: Binding = {
 				...address,
 				repoPath: repo.root,
 				branch: repo.branch,
-				baseCommit: repo.head,
+				baseCommit,
 				exclude: config.exclude,
 				leaseMinutes: config.leaseMinutes,
 				setupHash: same?.setupHash,

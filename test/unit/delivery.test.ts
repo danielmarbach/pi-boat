@@ -15,6 +15,7 @@ import {
 	undelivered,
 	writeMap,
 } from "../../src/deliver.ts";
+import { uploadCode } from "../../src/upload.ts";
 import { adoptDelivered, collect } from "../../src/vm-commits.ts";
 import type { VmLink } from "../../src/link.ts";
 import { gitIn, type GitSandbox, isolateGit, Repos } from "../fixture/signing-repo.ts";
@@ -326,6 +327,33 @@ describe("the delivery branch and the checkout", () => {
 		assert.equal(await deliveredAs(r.host, vmId, original), tip);
 		gitIn(r.host, ["branch", "-q", "-D", "boat/main"]);
 		assert.equal((await undelivered(r.host, vmId, r.base, vm)).length, 1);
+	});
+});
+
+describe("uploading to a VM that has work", () => {
+	test("keeps the uploaded commit as the base when the user's branch was reset behind it", async () => {
+		const r = repos();
+		const upload = (uploaded: string) =>
+			uploadCode(r.link(), { root: r.host, branch: "main", head: gitIn(r.host, ["rev-parse", "HEAD"]), remoteUrl: undefined, dirty: false }, uploaded, new AbortController().signal);
+		writeFileSync(path.join(r.host, "host.txt"), "h\n");
+		gitIn(r.host, ["add", "host.txt"]);
+		gitIn(r.host, ["commit", "-q", "-m", "host"]);
+		assert.equal(await upload(r.base), gitIn(r.host, ["rev-parse", "HEAD"]));
+		const uploaded = r.vmTip();
+		const work = r.work({ a: "a" });
+		const vm = await collect(r.link(), r.binding(uploaded));
+		assert.equal(vm, work);
+		gitIn(r.host, ["reset", "-q", "--hard", r.base]);
+		assert.equal(await upload(uploaded), uploaded);
+		assert.deepEqual((await readRange(r.host, uploaded, work)).map((commit) => commit.id), [work]);
+	});
+
+	test("does not count commits the user has as waiting for delivery", async () => {
+		const r = repos();
+		r.work({ a: "a" });
+		const vm = await collect(r.link(), r.binding());
+		gitIn(r.host, ["merge", "-q", "--ff-only", vm]);
+		assert.deepEqual(await undelivered(r.host, vmId, r.base, vm), []);
 	});
 });
 

@@ -173,10 +173,10 @@ export async function deliveredAs(root: string, vmId: string, id: string): Promi
 	return undefined;
 }
 
-/** The commits the VM has beyond `base` that no branch or tag of the user holds in delivered form. */
+/** The commits the VM has beyond `base` that no branch or tag of the user holds, as they are or delivered. */
 export async function undelivered(root: string, vmId: string, base: string, tip: string): Promise<string[]> {
 	if (await isAncestor(root, tip, base)) return [];
-	const ids = (await git(root, ["rev-list", `${base}..${tip}`])).split("\n").filter(Boolean);
+	const ids = (await git(root, ["rev-list", `${base}..${tip}`, "--not", "--branches", "--tags", "--remotes"])).split("\n").filter(Boolean);
 	const open: string[] = [];
 	for (const id of ids) {
 		const made = await deliveredAs(root, vmId, id);

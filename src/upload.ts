@@ -41,9 +41,10 @@ export async function ownFolder(link: VmLink, folder: string, signal?: AbortSign
 
 /**
  * Bring the VM's checkout up to the host's branch: a clone the first time, later only a fast-forward.
- * `uploaded` is the commit of the previous upload to this VM.
+ * `uploaded` is the commit of the previous upload to this VM. Returns the host commit the VM's work now starts
+ * from: what it has beyond that one was made in the VM.
  */
-export async function uploadCode(link: VmLink, repo: Repo, uploaded: string | undefined, signal: AbortSignal): Promise<void> {
+export async function uploadCode(link: VmLink, repo: Repo, uploaded: string | undefined, signal: AbortSignal): Promise<string> {
 	await ownFolder(link, repo.root, signal);
 	let tip = (await link.script(BRANCH_TIP, [repo.root, repo.branch], signal)).trim();
 	if (tip !== "none") {
@@ -58,7 +59,11 @@ export async function uploadCode(link: VmLink, repo: Repo, uploaded: string | un
 			uploaded = undefined;
 		}
 		// The host has nothing the VM lacks: it did not move, or the VM is ahead of it.
-		if (tip === repo.head || uploaded === repo.head || (await isAncestor(repo.root, repo.head, tip))) return;
+		if (tip === repo.head || uploaded === repo.head) return repo.head;
+		if (await isAncestor(repo.root, repo.head, tip)) {
+			// After the user's branch was reset to an older commit, the VM's work still starts from the uploaded one.
+			return uploaded !== undefined && (await isAncestor(repo.root, repo.head, uploaded)) ? uploaded : repo.head;
+		}
 		if (!(await isAncestor(repo.root, tip, repo.head))) throw diverged(repo);
 	}
 
@@ -79,6 +84,7 @@ export async function uploadCode(link: VmLink, repo: Repo, uploaded: string | un
 		await rm(directory, { recursive: true, force: true });
 		await link.run(["rm", "-f", "--", remote]).catch(() => {});
 	}
+	return repo.head;
 }
 
 const diverged = (repo: Repo) =>
