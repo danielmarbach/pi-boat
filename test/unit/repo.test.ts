@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { inspectRepo } from "../../src/repo.ts";
+import { git, inspectRepo } from "../../src/repo.ts";
 
 describe("checkouts that are not used", () => {
 	let directory: string;
@@ -20,4 +20,9 @@ describe("checkouts that are not used", () => {
 		execFileSync("git", ["-C", directory, "init", "-q"]);
 		await assert.rejects(inspectRepo(directory), /temporary folder/);
 	});
+});
+
+test("git that exits without reading its input fails with its exit code", async () => {
+	const input = "x\n".repeat(8 * 1024 * 1024);
+	await assert.rejects(git(tmpdir(), ["rev-parse", "--verify", "no-such-commit"], { input }), /git rev-parse failed/);
 });

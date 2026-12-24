@@ -61,6 +61,8 @@ export function gitBytes(cwd: string, args: readonly string[], options: GitOptio
 				reject(Object.assign(new RepoError(`git ${verb} failed: ${why}`), { code: error.code }));
 			},
 		);
+		// git can exit without reading its input; its exit code says what happened.
+		child.stdin?.on("error", () => {});
 		child.stdin?.end(options.input ?? "");
 	});
 }

@@ -42,6 +42,8 @@ export class PiRpc {
 		});
 		this.#exited = new Promise((resolve) => this.#child.on("close", resolve));
 		this.#child.on("close", () => this.#changed());
+		// pi can exit while something is still written to it; its exit code says what happened.
+		this.#child.stdin.on("error", () => {});
 		this.#child.stderr.on("data", (chunk: Buffer) => {
 			this.stderr += chunk.toString("utf8");
 		});
