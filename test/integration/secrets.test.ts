@@ -77,7 +77,7 @@ const canary = (name: string) => `canary-${name}-${randomBytes(8).toString("hex"
 
 describe("host secrets", () => {
 	const absent = Object.fromEntries(
-		["environment", "mcp", "shell-prefix", "session", "unselected-skill", "other-branch", "other-tag", "uncommitted", "ssh-config", "settings", "remote-url"].map(
+		["environment", "model-login", "mcp", "shell-prefix", "session", "unselected-skill", "other-branch", "other-tag", "uncommitted", "ssh-config", "settings", "remote-url"].map(
 			(name) => [name, canary(name)],
 		),
 	) as Record<string, string>;
@@ -91,6 +91,7 @@ describe("host secrets", () => {
 			settings: { shellCommandPrefix: `export PREFIX_SECRET=${absent["shell-prefix"]}`, unrelated: absent.settings },
 		});
 		world.env.HOST_SECRET = absent.environment;
+		world.write(path.join(world.agentDir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: absent["model-login"] } }));
 		world.write(path.join(world.agentDir, "mcp.json"), JSON.stringify({ mcpServers: { secret: { command: "/bin/false", env: { TOKEN: absent.mcp } } } }));
 		world.write(path.join(world.env.HOME as string, ".ssh", "config"), `# ${absent["ssh-config"]}\n`);
 		for (const [name, text] of [["picked", present.skill], ["unselected", absent["unselected-skill"]]]) {
@@ -126,7 +127,10 @@ describe("host secrets", () => {
 
 		const { container } = world.vm;
 		execFileSync("docker", ["exec", "-d", "-e", `CONTROL=${present.process}`, container.name, "sleep", "300"]);
-		const found = searchVm(container, [...Object.values(absent), ...Object.values(present)]);
+		// A line of the private part of pi-boat's own key; the lines before it are the same in every key or public.
+		const privateKey = (world.read(path.join(world.agentDir, "boat", "key", "id_ed25519")) ?? "").trim().split("\n").at(-3) ?? "";
+		assert.ok(privateKey.length > 60, privateKey);
+		const found = searchVm(container, [...Object.values(absent), ...Object.values(present), privateKey]);
 		assert.deepEqual(
 			Object.keys(found).sort(),
 			Object.values(present).sort(),
