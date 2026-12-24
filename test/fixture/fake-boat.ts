@@ -90,8 +90,19 @@ function main(directory: string, argv: string[]): number {
 		return 0;
 	}
 
+	if (command === "list") {
+		emit({ pageInfo: {}, sandboxes: Object.values(state.sandboxes).map(view) });
+		return 0;
+	}
+
 	const sandbox = find(rest[0]);
 	switch (command) {
+		case "stop":
+			sandbox.state = "stopped";
+			if (sandbox.container) execFileSync("docker", ["stop", "-t", "1", sandbox.container], { stdio: "ignore" });
+			writeState(directory, state);
+			emit({ id: sandbox.id, state: "stopping" });
+			return 0;
 		case "info":
 			emit({ sandbox: view(sandbox) });
 			return 0;

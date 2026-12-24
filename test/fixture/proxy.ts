@@ -14,20 +14,22 @@ export class FaultProxy {
 		this.port = port;
 	}
 
-	static async start(targetPort: number): Promise<FaultProxy> {
+	/** `target` is a port on this machine, or says where each new connection goes. */
+	static async start(target: number | (() => { host: string; port: number })): Promise<FaultProxy> {
 		let proxy: FaultProxy;
-		const server = createServer((client) => proxy.#accept(client, targetPort));
+		const to = typeof target === "number" ? () => ({ host: "127.0.0.1", port: target }) : target;
+		const server = createServer((client) => proxy.#accept(client, to()));
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		proxy = new FaultProxy(server, (server.address() as { port: number }).port);
 		return proxy;
 	}
 
-	#accept(client: Socket, targetPort: number): void {
+	#accept(client: Socket, target: { host: string; port: number }): void {
 		if (this.#down) {
 			client.destroy();
 			return;
 		}
-		const upstream = connect({ host: "127.0.0.1", port: targetPort });
+		const upstream = connect(target);
 		const pair = { client, upstream };
 		this.#pairs.add(pair);
 		const end = () => {
