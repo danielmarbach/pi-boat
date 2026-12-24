@@ -19,6 +19,8 @@ export interface VmCommit {
 	message: Buffer;
 	/** First line of the message, safe to show. */
 	subject: string;
+	/** The message goes on after its first line, which signing it vouches for too. */
+	hasBody: boolean;
 	signed: boolean;
 }
 
@@ -56,6 +58,7 @@ export function parseCommit(id: string, raw: Buffer): VmCommit {
 		authorDate: author,
 		message,
 		subject: printable((message.toString("utf8").split("\n")[0] ?? "").replace(/\r$/, "")),
+		hasBody: message.toString("utf8").replace(/^[^\n]*/, "").trim() !== "",
 		signed: headers.some((line) => line.startsWith("gpgsig")),
 	};
 }
@@ -138,8 +141,14 @@ export async function diffStat(root: string, base: string, tip: string): Promise
 
 const DIFF_LIMIT = 200_000;
 
-export async function fullDiff(root: string, base: string, tip: string): Promise<string> {
-	const diff = printable(await git(root, [...DIFF, base, tip]));
-	if (diff.length <= DIFF_LIMIT) return diff;
-	return `${diff.slice(0, DIFF_LIMIT)}\n[cut off; see all of it with: git diff ${base} ${tip}]`;
+// Nothing of the user's config that would run a program, or show another author or less of a message.
+const LOG = ["log", "--reverse", "--topo-order", "--format=fuller", "--encoding=UTF-8", "--no-color", "--no-decorate", "--no-notes", "--no-mailmap", "--no-show-signature"];
+
+/** Every commit of the range with its complete message and its diff; only diffs are ever cut off. */
+export async function commitsWithDiffs(root: string, base: string, tip: string): Promise<string> {
+	const log = async (args: string[]) => printable(await git(root, [...LOG, ...args, `${base}..${tip}`]));
+	const full = await log(["-p", "--no-ext-diff", "--no-textconv"]);
+	if (full.length <= DIFF_LIMIT) return full;
+	const cut = `[cut off; the messages above are complete, see all of it with: git log -p ${base}..${tip}]`;
+	return `${await log([])}\n${full.slice(0, DIFF_LIMIT)}\n${cut}`;
 }

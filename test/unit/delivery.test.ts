@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { printable, readRange, riskyPaths, tipRef } from "../../src/commits.ts";
+import { commitsWithDiffs, printable, readRange, riskyPaths, tipRef } from "../../src/commits.ts";
 import {
 	deliveredAs,
 	fastForward,
@@ -265,6 +265,18 @@ exec ssh-keygen "\${args[@]}"
 
 	test("shows what a range does without passing on terminal control characters", () => {
 		assert.equal(printable("a\u001b]0;title\u0007b‮c\r\n\t"), "a<U+001B>]0;title<U+0007>b<U+202E>c<U+000D>\n\t");
+	});
+
+	test("shows every message completely, whatever is cut off of the diffs, and says which have a body", async () => {
+		const r = repos();
+		r.work({ big: "line\n".repeat(50_000) }, "one\n");
+		r.work({ "two.txt": "two\n" }, "two\n\nReviewed-by: security\u001b]0;t\u0007\n");
+		const tip = await collect(r.link(), r.binding());
+		assert.deepEqual((await readRange(r.host, r.base, tip)).map((commit) => commit.hasBody), [false, true]);
+		const view = await commitsWithDiffs(r.host, r.base, tip);
+		assert.match(view, /AuthorDate: .*\n.*\n.*\n\n {4}two\n {4}\n {4}Reviewed-by: security<U\+001B>\]0;t<U\+0007>\n/);
+		assert.match(view, /cut off; the messages above are complete/);
+		assert.doesNotMatch(view, /\u001b|\+two/);
 	});
 
 	test("names files of the range that can make the host run something", async () => {

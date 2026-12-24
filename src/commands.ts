@@ -1,6 +1,6 @@
 // What `/boat` does with the commits of the VM.
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { diffStat, fullDiff, printable, readRange, riskyPaths } from "./commits.ts";
+import { commitsWithDiffs, diffStat, printable, readRange, riskyPaths } from "./commits.ts";
 import {
 	deliveryBranch,
 	fastForward,
@@ -58,7 +58,7 @@ export async function collectAtClose(session: BoatSession, ctx: ExtensionContext
 }
 
 const DELIVER = "Deliver";
-const DIFF = "Show the full diff";
+const DIFF = "Show messages and diffs";
 const CANCEL = "Cancel";
 
 /**
@@ -88,7 +88,7 @@ export async function deliver(session: BoatSession, ctx: ExtensionContext): Prom
 						...risky.slice(0, 20).map((file) => `  ${file}`),
 						...(risky.length > 20 ? [`  and ${risky.length - 20} more`] : []),
 					];
-		const list = range.map((commit) => `  ${commit.id.slice(0, 12)} ${commit.subject}`);
+		const list = range.map((commit) => `  ${commit.id.slice(0, 12)} ${commit.subject}${commit.hasBody ? " [+ message body]" : ""}`);
 		say(
 			ctx,
 			[`${commits(range.length)} in the VM:`, ...list, "", await diffStat(root, base, vmTip), ...warning].join("\n"),
@@ -102,7 +102,7 @@ export async function deliver(session: BoatSession, ctx: ExtensionContext): Prom
 				say(ctx, "Nothing was delivered.");
 				return;
 			}
-			await ctx.ui.editor("The full diff; changes made here are ignored", await fullDiff(root, base, vmTip));
+			await ctx.ui.editor("Messages and diffs of the commits; changes made here are ignored", await commitsWithDiffs(root, base, vmTip));
 		}
 		const signing = await signingSetup(root);
 		if (

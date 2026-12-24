@@ -209,7 +209,9 @@ session ends, and when you run `/boat status`, `/boat deliver` or `/boat rm`. Co
 `/boat deliver`:
 
 1. Shows the commits and which files they change. It warns about changes in `.pi/`, `.github/`, `.husky/`,
-   `.githooks/` and your hooks folder, which can make your machine run something. You can look at the full diff.
+   `.githooks/` and your hooks folder, which can make your machine run something. A commit whose message goes on
+   after its first line is marked, and you can look at every commit with its complete message and its diff. Read them:
+   you sign the messages too, including any `Signed-off-by` or `Reviewed-by` line in them.
 2. Creates each commit again on your machine. The message, the files and the author date stay the same. Author and
    committer are you.
 3. Signs and verifies each commit.

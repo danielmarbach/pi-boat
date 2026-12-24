@@ -66,11 +66,11 @@ describe("delivery, with a branch name a shell would choke on", () => {
 		await bash(pi, "true");
 		await pi.prompt("/boat status");
 		assert.match(notifications(pi).at(-1) ?? "", /VM bx_test0001: ready[\s\S]*1 commit of the VM not delivered yet/);
-		const said = await deliver(pi, "Show the full diff");
+		const said = await deliver(pi, "Show messages and diffs");
 		assert.match(said, /1 commit in the VM:\n {2}[0-9a-f]{12} add one\n\n one\.txt \| 1 \+/);
 		assert.match(said, /Delivered 1 commit to boat\/.*, signed and verified\./);
 		const diff = pi.ui.find((request) => request.method === "editor");
-		assert.match(String(diff?.prefill), /\+one/);
+		assert.match(String(diff?.prefill), /^commit [0-9a-f]{40}[\s\S]*\n {4}add one\n[\s\S]*\+one/);
 		const delivered = head(world);
 		assert.notEqual(delivered, first);
 		assert.equal(world.git("rev-parse", `${delivered}^`).trim(), base);
