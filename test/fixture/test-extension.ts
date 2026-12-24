@@ -50,7 +50,7 @@ export default function testExtension(pi: ExtensionAPI): void {
 			const done = messages.slice(from + 1).filter((message) => message.role === "toolResult").length;
 			const next = script[done];
 			return next
-				? fauxAssistantMessage(fauxToolCall(next[0], next[1] as Record<string, unknown>), { stopReason: "toolUse" })
+				? fauxAssistantMessage(fauxToolCall(next[0], next[1] as Parameters<typeof fauxToolCall>[1]), { stopReason: "toolUse" })
 				: fauxAssistantMessage(JSON.stringify(messages).includes("acceptance-report") ? ACCEPTED : "done");
 		}),
 	);
