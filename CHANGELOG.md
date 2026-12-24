@@ -9,3 +9,16 @@ Entries describe changes from the perspective of someone installing or using
 pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
+
+### Added
+
+- `pi --boat` runs `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `!` and `!!` in a boat VM, at the same
+  path as your checkout. What is committed on your branch is uploaded; uncommitted changes are not.
+- Before anything is uploaded or a VM is created, pi-boat shows what it will send and asks. `--boat-yes` approves
+  without asking.
+- One VM per repository: it is reused, resumed when stopped, and replaced when a new one is too far away.
+- `.pi/boat.json` and `<agentDir>/boat.json` set the machine size, lease, round trip limit, setup script, uploaded
+  skills and blocked tools.
+- `/boat status` and `/boat retry`.
+- With `pi-subagents`, children run in the same VM. Launch options and subagent tools that would run commands or
+  write files on your machine are blocked.

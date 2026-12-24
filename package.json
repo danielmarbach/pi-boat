@@ -22,7 +22,7 @@
   "files": [
     "extensions",
     "src",
-    "vm/job.py",
+    "vm/*.py",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -41,11 +41,18 @@
     "@earendil-works/pi-env": "1.11.0"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.11.0",
     "@types/node": "^24.13.3",
+    "pi-subagents": "0.91.0",
     "typescript": "^5.9.2"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/index.ts"
+    ]
   }
 }

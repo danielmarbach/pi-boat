@@ -1,0 +1,344 @@
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type Binding, isApproved, isBinding, readRecord, storeApproval, withRepoLock, writeRecord } from "./binding.ts";
+import { BoatCli } from "./boat-cli.ts";
+import { type BoatConfig, DEFAULT_EXCLUDE, loadConfig, matchesGlob } from "./config.ts";
+import { VmLink } from "./link.ts";
+import { provision } from "./provision.ts";
+import { committedFile, inspectRepo, type Repo, repoRoot } from "./repo.ts";
+import { ownFolder, planSkillUpload, type SkillUpload, uploadCode, uploadSkill } from "./upload.ts";
+
+const LEASE_RENEWAL_MS = 10 * 60_000;
+const BEFORE_CLOSE_TIMEOUT_MS = 15_000;
+const GC_TIMEOUT_MS = 5_000;
+
+/** A connected VM and what the host recorded about it. */
+export interface LiveVm {
+	link: VmLink;
+	binding: Binding;
+}
+
+type State = { kind: "preparing" } | ({ kind: "ready" } & LiveVm) | { kind: "failed"; reason: string };
+
+// Which session of this process prepared a repository's VM; sessions of the same process that join it only connect.
+const OWNERS: Map<string, string> = ((globalThis as Record<symbol, unknown>)[Symbol.for("pi-boat.owners")] ??=
+	new Map()) as Map<string, string>;
+
+/** Connect to the VM that was prepared for the repository; nothing is created, resumed or uploaded. */
+export async function connectRepo(cli: BoatCli, agentDir: string, repoPath: string): Promise<LiveVm> {
+	const binding = await readRecord(agentDir, repoPath);
+	if (!isBinding(binding)) throw new Error(`No boat VM has been prepared for ${repoPath}`);
+	return { link: new VmLink(cli, binding), binding };
+}
+
+function startLease(cli: BoatCli, { vmId, leaseMinutes }: Binding, failed: (error: Error) => void): () => void {
+	const timer = setInterval(() => {
+		cli.extend(vmId, leaseMinutes * 60).catch(failed);
+	}, LEASE_RENEWAL_MS);
+	timer.unref();
+	return () => clearInterval(timer);
+}
+
+/** The boat side of one pi session: its VM, from preparation to shutdown. */
+export class BoatSession {
+	readonly cli = new BoatCli();
+	readonly agentDir = getAgentDir();
+	readonly sessionId: string;
+	/** Run before the connection closes, while the VM is still reachable. */
+	readonly beforeClose: ((live: LiveVm) => Promise<void>)[] = [];
+	readonly #pi: ExtensionAPI;
+	readonly #ctx: ExtensionContext;
+	readonly #connectOnly: boolean;
+	#abort = new AbortController();
+	#state: State = { kind: "preparing" };
+	#prepared: Promise<void> = Promise.resolve();
+	#exclude: string[] = DEFAULT_EXCLUDE;
+	#stopLease: (() => void) | undefined;
+	#ownedRepo: string | undefined;
+
+	constructor(pi: ExtensionAPI, ctx: ExtensionContext, options: { connectOnly: boolean }) {
+		this.#pi = pi;
+		this.#ctx = ctx;
+		this.#connectOnly = options.connectOnly;
+		this.sessionId = ctx.sessionManager.getSessionId();
+	}
+
+	/** Start preparing; `ready` waits for it. `precondition` failing fails the preparation. */
+	start(precondition: () => void = () => {}): void {
+		this.#abort = new AbortController();
+		this.#state = { kind: "preparing" };
+		const signal = this.#abort.signal;
+		this.#prepared = this.#prepare(signal, precondition).catch((error: Error) => {
+			this.#state = { kind: "failed", reason: error.message };
+			if (signal.aborted) return;
+			this.#status("boat: not ready");
+			this.#say(`pi-boat: ${error.message}`, "error");
+		});
+	}
+
+	/** Prepare again, for instance after the VM was stopped. */
+	async retry(): Promise<void> {
+		if (this.#state.kind === "preparing") return this.#prepared;
+		await this.#disconnect();
+		this.start();
+		await this.#prepared;
+	}
+
+	/** Resolves once preparation has finished, successfully or not. */
+	settled(): Promise<void> {
+		return this.#prepared;
+	}
+
+	/** The connected VM, waiting for preparation; throws why there is none. */
+	async ready(): Promise<LiveVm> {
+		await this.#prepared;
+		if (this.#state.kind === "ready") return this.#state;
+		const reason = this.#state.kind === "failed" ? this.#state.reason : "pi-boat is preparing again";
+		throw new Error(`pi-boat is not ready: ${reason} (/boat retry tries again)`);
+	}
+
+	live(): LiveVm | undefined {
+		return this.#state.kind === "ready" ? this.#state : undefined;
+	}
+
+	get failure(): string | undefined {
+		return this.#state.kind === "failed" ? this.#state.reason : undefined;
+	}
+
+	/** Tool name patterns that are blocked. */
+	get exclude(): readonly string[] {
+		return this.#exclude;
+	}
+
+	async status(): Promise<string> {
+		const state = this.#state;
+		if (state.kind === "preparing") return "pi-boat: preparing the VM";
+		if (state.kind === "failed") return `pi-boat is not ready: ${state.reason}\n/boat retry tries again.`;
+		const { binding } = state;
+		const vm = await this.cli.info(binding.vmId).then(
+			(sandbox) => sandbox.state,
+			(error: Error) => `unknown (${error.message})`,
+		);
+		return [
+			`VM ${binding.vmId}: ${vm}`,
+			`SSH ${binding.endpoint.host}:${binding.endpoint.port}`,
+			`Branch ${binding.branch}, uploaded up to ${binding.baseCommit.slice(0, 12)}`,
+			`Lease ${binding.leaseMinutes} minutes, renewed while pi runs`,
+		].join("\n");
+	}
+
+	async close(): Promise<void> {
+		this.#abort.abort();
+		await this.#prepared;
+		const live = this.live();
+		if (live) {
+			const hooks = (async () => {
+				for (const hook of this.beforeClose) await hook(live);
+			})();
+			await within(BEFORE_CLOSE_TIMEOUT_MS, hooks).catch((error: Error) => this.#say(`pi-boat: ${error.message}`, "warning"));
+			// Best effort: a later session collects what is left.
+			await live.link.jobs.gc({ signal: AbortSignal.timeout(GC_TIMEOUT_MS) }).catch(() => {});
+		}
+		await this.#disconnect();
+		if (this.#ownedRepo !== undefined && OWNERS.get(this.#ownedRepo) === this.sessionId) OWNERS.delete(this.#ownedRepo);
+		this.#state = { kind: "failed", reason: "the session has ended" };
+	}
+
+	async #disconnect(): Promise<void> {
+		this.#stopLease?.();
+		this.#stopLease = undefined;
+		await this.live()?.link.close();
+		this.#state = { kind: "failed", reason: "disconnected" };
+	}
+
+	async #prepare(signal: AbortSignal, precondition: () => void): Promise<void> {
+		this.#status("boat: preparing");
+		const root = await repoRoot(this.#ctx.cwd);
+		const owner = root === undefined ? undefined : OWNERS.get(root);
+		if (this.#connectOnly || (owner !== undefined && owner !== this.sessionId)) {
+			await this.#connect(root);
+			return;
+		}
+		precondition();
+		const repo = await inspectRepo(this.#ctx.cwd);
+		const trusted = this.#ctx.isProjectTrusted();
+		if (!trusted && existsSync(path.join(repo.root, ".pi", "boat.json"))) {
+			this.#say("pi-boat: .pi/boat.json is ignored because the project is not trusted", "warning");
+		}
+		const config = await loadConfig({ repoRoot: repo.root, agentDir: this.agentDir, projectTrusted: trusted });
+		this.#exclude = config.exclude;
+		const setup = config.setup === undefined ? undefined : await committedFile(repo.root, repo.head, config.setup);
+		if (config.setup !== undefined && setup === undefined) {
+			throw new Error(`The setup script ${config.setup} is not a committed file`);
+		}
+		const skills = await this.#selectedSkills(config, repo.root);
+		signal.throwIfAborted();
+		await this.#approve(repo, config, setup, skills, signal);
+
+		this.#ownedRepo = repo.root;
+		OWNERS.set(repo.root, this.sessionId);
+		await withRepoLock(this.agentDir, repo.root, signal, () => this.#provisionAndUpload(repo, config, setup, skills, signal));
+	}
+
+	async #connect(root: string | undefined): Promise<void> {
+		if (root === undefined) throw new Error(`Not a git repository: ${this.#ctx.cwd}`);
+		const live = await connectRepo(this.cli, this.agentDir, root);
+		this.#exclude = live.binding.exclude;
+		await this.cli.extend(live.binding.vmId, live.binding.leaseMinutes * 60);
+		this.#becomeReady(live);
+	}
+
+	async #provisionAndUpload(
+		repo: Repo,
+		config: BoatConfig,
+		setup: string | undefined,
+		skills: SkillUpload[],
+		signal: AbortSignal,
+	): Promise<void> {
+		const record = await readRecord(this.agentDir, repo.root);
+		const previous = isBinding(record) ? record : undefined;
+		if (previous && previous.branch !== repo.branch) {
+			throw new Error(`The VM holds the branch ${previous.branch}; switch back to it or remove the VM`);
+		}
+		const { link, address } = await provision(
+			{
+				cli: this.cli,
+				agentDir: this.agentDir,
+				repoPath: repo.root,
+				config,
+				signal,
+				progress: (text) => this.#status(`boat: ${text}`),
+				warn: (text) => this.#say(`pi-boat: ${text}`, "warning"),
+			},
+			record,
+		);
+		try {
+			// A replaced or recreated VM starts from nothing, whatever the old one had.
+			const same = previous?.vmId === address.vmId ? previous : undefined;
+			this.#status("boat: uploading the code");
+			await uploadCode(link, repo, same?.baseCommit, signal);
+			await ownFolder(link, this.#ctx.cwd, signal);
+			const binding: Binding = {
+				...address,
+				repoPath: repo.root,
+				branch: repo.branch,
+				baseCommit: repo.head,
+				exclude: config.exclude,
+				leaseMinutes: config.leaseMinutes,
+				setupHash: same?.setupHash,
+			};
+			this.#stopLease = startLease(this.cli, binding, (error) => this.#say(`pi-boat: the lease was not renewed: ${error.message}`, "warning"));
+			if (skills.length > 0) this.#status("boat: uploading skills");
+			for (const skill of skills) await uploadSkill(link, skill, signal);
+			if (setup !== undefined && config.setup !== undefined) {
+				const hash = createHash("sha256").update(setup).digest("hex");
+				if (hash !== binding.setupHash) {
+					await this.#setup(link, repo.root, config.setup, signal);
+					binding.setupHash = hash;
+				}
+			}
+			signal.throwIfAborted();
+			await writeRecord(this.agentDir, binding);
+			this.#becomeReady({ link, binding }, false);
+		} catch (error) {
+			this.#stopLease?.();
+			await link.close();
+			throw error;
+		}
+	}
+
+	#becomeReady({ link, binding }: LiveVm, lease = true): void {
+		if (lease) {
+			this.#stopLease = startLease(this.cli, binding, (error) => this.#say(`pi-boat: the lease was not renewed: ${error.message}`, "warning"));
+		}
+		this.#state = { kind: "ready", link, binding };
+		this.#status(`boat: ${binding.vmId}`);
+		// Also installs the job supervisor, so that the first command takes one request.
+		link.jobs.gc().catch(() => {});
+	}
+
+	async #setup(link: VmLink, cwd: string, script: string, signal: AbortSignal): Promise<void> {
+		this.#status(`boat: running ${script}`);
+		let output = "";
+		const result = await link.jobs.run({
+			command: ["bash", "--", script],
+			cwd,
+			signal,
+			onData: (bytes) => {
+				output = (output + bytes.toString("utf8")).slice(-4000);
+			},
+		});
+		if (result.reason !== "exit" || result.exitCode !== 0) {
+			const how = result.reason === "exit" ? `failed with exit code ${result.exitCode}` : `was ${result.reason}`;
+			throw new Error(`The setup script ${script} ${how}:\n${output.trim()}`);
+		}
+	}
+
+	async #selectedSkills(config: BoatConfig, root: string): Promise<SkillUpload[]> {
+		if (config.skills.length === 0) return [];
+		const skills = this.#pi
+			.getCommands()
+			.filter((command) => command.source === "skill")
+			.map((command) => ({ name: command.name.replace(/^skill:/, ""), filePath: command.sourceInfo.path }))
+			.filter((skill) => matchesGlob(config.skills, skill.name));
+		return Promise.all(skills.map((skill) => planSkillUpload(skill, { repoRoot: root, agentDir: this.agentDir })));
+	}
+
+	async #approve(
+		repo: Repo,
+		config: BoatConfig,
+		setup: string | undefined,
+		skills: SkillUpload[],
+		signal: AbortSignal,
+	): Promise<void> {
+		for (const skipped of skills.flatMap((skill) => skill.skipped)) this.#say(`pi-boat: not uploaded: ${skipped}`, "warning");
+		const uploaded = skills.filter((skill) => skill.files.length > 0).map((skill) => `${skill.name} (${skill.folder})`);
+		const hash = createHash("sha256")
+			.update(JSON.stringify([repo.root, config, setup ?? null, uploaded]))
+			.digest("hex");
+		const dirty = "Uncommitted changes are not uploaded.";
+		if (this.#pi.getFlag("boat-yes") === true || (await isApproved(this.agentDir, repo.root, hash))) {
+			if (repo.dirty) this.#say(`pi-boat: ${dirty}`, "warning");
+			return;
+		}
+		if (!this.#ctx.hasUI) {
+			throw new Error("Uploading this repository needs your approval: run pi --boat interactively once, or add --boat-yes");
+		}
+		const summary = [
+			`Repository: ${repo.root}, branch ${repo.branch}`,
+			`Remote: ${repo.remoteUrl ?? "none"}`,
+			`Machine: ${config.machine}`,
+			`Setup script: ${config.setup ?? "none"}`,
+			`Uploaded skills: ${uploaded.join(", ") || "none"}`,
+			`Blocked tools: ${config.exclude.join(", ")}`,
+			...(repo.dirty ? [dirty] : []),
+		].join("\n");
+		if (!(await this.#ctx.ui.confirm("Upload this repository to a boat VM?", summary, { signal }))) {
+			throw new Error("Not approved: no VM was created and nothing was uploaded");
+		}
+		await storeApproval(this.agentDir, repo.root, hash);
+	}
+
+	#status(text: string): void {
+		if (!this.#abort.signal.aborted) this.#ctx.ui.setStatus("boat", text);
+	}
+
+	#say(text: string, level: "warning" | "error"): void {
+		if (this.#ctx.hasUI) this.#ctx.ui.notify(text, level);
+		else process.stderr.write(`${text}\n`);
+	}
+}
+
+async function within<T>(milliseconds: number, work: Promise<T>): Promise<T> {
+	let timer: NodeJS.Timeout | undefined;
+	const late = new Promise<never>((_resolve, reject) => {
+		timer = setTimeout(() => reject(new Error("Collecting from the VM took too long")), milliseconds);
+	});
+	try {
+		return await Promise.race([work, late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
