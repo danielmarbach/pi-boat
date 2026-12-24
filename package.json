@@ -1,0 +1,51 @@
+{
+  "name": "@danielmarbach/pi-boat",
+  "version": "0.1.0",
+  "description": "Run pi's tools in a disposable remote VM while pi stays on your machine",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-extension",
+    "boat",
+    "sandbox",
+    "remote"
+  ],
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/danielmarbach/pi-boat.git"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "files": [
+    "extensions",
+    "src",
+    "vm/job.py",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:unit": "node --test \"test/unit/*.test.ts\"",
+    "test:integration": "node --test --test-concurrency=1 --test-timeout=300000 \"test/integration/*.test.ts\"",
+    "test": "npm run test:unit && npm run test:integration"
+  },
+  "dependencies": {
+    "@earendil-works/pi-env": "1.11.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.11.0",
+    "@types/node": "^24.13.3",
+    "typescript": "^5.9.2"
+  }
+}
