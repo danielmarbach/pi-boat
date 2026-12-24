@@ -22,6 +22,9 @@ export const DEFAULT_EXCLUDE = ["ctx_execute", "ctx_batch", "ctx_index", "ctx_up
 const MIN_LEASE_MINUTES = 15;
 const MAX_LEASE_MINUTES = 43_200;
 
+// A project's entries are shown in the approval dialog before anything is approved.
+const NAME_PATTERN = /^[A-Za-z0-9_.:*-]+$/;
+
 export class ConfigError extends Error {
 	override name = "ConfigError";
 }
@@ -41,8 +44,8 @@ export function parseConfig(text: string, file: string, scope: "user" | "project
 	if (typeof data !== "object" || data === null || Array.isArray(data)) fail("expected a JSON object");
 
 	const names = (key: string, value: unknown): string[] => {
-		if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item !== "")) {
-			return fail(`"${key}" must be an array of non-empty strings`);
+		if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && NAME_PATTERN.test(item))) {
+			return fail(`"${key}" must be an array of names made of letters, digits, "_", ".", ":", "-" and "*"`);
 		}
 		return value as string[];
 	};
@@ -86,7 +89,7 @@ export function parseConfig(text: string, file: string, scope: "user" | "project
 }
 
 function isInsideRepository(file: string): boolean {
-	if (file === "" || file.startsWith("-") || /[\0\n\r]/.test(file) || path.posix.isAbsolute(file)) return false;
+	if (file === "" || file.startsWith("-") || /\p{Cc}/u.test(file) || path.posix.isAbsolute(file)) return false;
 	const normalized = path.posix.normalize(file);
 	return normalized !== "." && normalized !== ".." && !normalized.startsWith("../");
 }

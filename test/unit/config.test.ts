@@ -42,6 +42,16 @@ describe("parseConfig", () => {
 		}
 		rejects('{"setup": "setup.sh"}', /only allowed in the project/, "user");
 	});
+
+	test("refuses names and paths that could steer a terminal or forge a line of the approval", () => {
+		for (const name of ["a\u001b]52;c;eA==\u0007", "a\nb", "a b", "a\u202eb", "a\u009bb"]) {
+			rejects(JSON.stringify({ skills: [name] }), /"skills" must be an array of names/);
+			rejects(JSON.stringify({ exclude: [name] }), /"exclude" must be an array of names/);
+		}
+		for (const setup of ["a\u001bb.sh", "a\u0007.sh", "a\u009b.sh", "a\tb.sh"]) {
+			rejects(JSON.stringify({ setup }), /"setup" must be a relative path/);
+		}
+	});
 });
 
 describe("loadConfig", () => {

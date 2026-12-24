@@ -132,7 +132,8 @@ Two files, both optional:
 
 The project's value wins for single values. `skills` and `exclude` are the two lists added together. `ctx_execute`,
 `ctx_batch`, `ctx_index` and `ctx_upgrade` are always blocked, because they run code on your machine. Unknown keys are
-errors.
+errors. Names in `skills` and `exclude` are made of letters, digits, `_`, `.`, `:`, `-` and `*`; `setup` has no control
+characters.
 
 ## Setting up the VM
 
@@ -287,6 +288,8 @@ pi-boat keeps the agent's commands off your machine. It is not a complete sandbo
 - **`.pi/boat.json` applies without a trust question** if it is the only pi file in the repository, because pi doesn't
   ask about it. The approval dialog shows what it asks for, including skills of yours to upload. Don't use
   `--boat-yes` in a repository you don't trust.
+- **What the VM says is only text.** pi-boat shows messages, errors and dialogs with control characters written out
+  (`<U+001B>`), so output of the VM or a file of the repository can't steer your terminal.
 - **Outbound traffic isn't limited.** Code in the VM can reach the internet, and so send your code anywhere.
 - **pi's own interface reads your machine.** `@file` completion and the branch in the footer show your local checkout.
   `write` and `edit` resolve the path on your machine (the path only, no content). The output of a long `!` command is

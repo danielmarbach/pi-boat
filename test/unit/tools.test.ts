@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
-import { boatTools, type ToolHost, vmPath } from "../../src/tools.ts";
+import { boatTools, type ToolHost, userBashOperations, vmPath } from "../../src/tools.ts";
 import { imageMimeType } from "../../src/vm-operations.ts";
 
 const host: ToolHost = {
@@ -54,6 +54,36 @@ describe("the tools without a VM", () => {
 				/no VM in this test/,
 				tool.name,
 			);
+		}
+	});
+
+	test("errors and diffs from the VM can't steer the terminal", async () => {
+		const hostile = "x\u001b]52;c;eA==\u0007\u009b2J";
+		const failing: ToolHost = { ...host, link: () => Promise.reject(new Error(hostile)) };
+		const tools = boatTools(failing, directory);
+		for (const tool of tools.filter((tool) => tool.name !== "bash")) {
+			const params = { path: "x", content: "x", pattern: "x", edits: [{ oldText: "a", newText: "b" }] };
+			await assert.rejects(
+				async () => tool.execute("id", params as never, undefined, undefined, { cwd: directory } as never),
+				{ message: "x<U+001B>]52;c;eA==<U+0007><U+009B>2J" },
+				tool.name,
+			);
+		}
+		await assert.rejects(
+			userBashOperations(failing, "true").exec("true", directory, { onData: () => {} }),
+			{ message: "x<U+001B>]52;c;eA==<U+0007><U+009B>2J" },
+		);
+
+		const edit = tools.find((tool) => tool.name === "edit");
+		const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
+		const rendered = (result: object, isError: boolean) =>
+			edit?.renderResult?.(result as never, {} as never, theme as never, { isError } as never).render(200).join("\n") ?? "";
+		for (const output of [
+			rendered({ content: [{ type: "text", text: hostile }] }, true),
+			rendered({ content: [], details: { diff: `+1 ${hostile}` } }, false),
+		]) {
+			assert.match(output, /<U\+001B>\]52/);
+			assert.doesNotMatch(output, /\u001b\]|\u0007|\u009b/);
 		}
 	});
 

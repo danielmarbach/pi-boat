@@ -1,6 +1,6 @@
 // What `/boat` does with the commits of the VM.
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { diffStat, fullDiff, readRange, riskyPaths } from "./commits.ts";
+import { diffStat, fullDiff, printable, readRange, riskyPaths } from "./commits.ts";
 import {
 	deliveryBranch,
 	fastForward,
@@ -17,8 +17,9 @@ import type { BoatSession, LiveVm } from "./session.ts";
 import { adoptDelivered, collect } from "./vm-commits.ts";
 
 export function say(ctx: ExtensionContext, text: string, level: "info" | "warning" | "error" = "info"): void {
-	if (ctx.hasUI) ctx.ui.notify(text, level);
-	else process.stderr.write(`${text}\n`);
+	const shown = printable(text);
+	if (ctx.hasUI) ctx.ui.notify(shown, level);
+	else process.stderr.write(`${shown}\n`);
 }
 
 const commits = (count: number) => (count === 1 ? "1 commit" : `${count} commits`);

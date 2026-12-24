@@ -19,6 +19,7 @@ import {
 	truncateLine,
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { printable } from "./commits.ts";
 import type { VmLink } from "./link.ts";
 import { editOperations, findOperations, type LoadedSkill, lsOperations, readOperations, writeOperations } from "./vm-operations.ts";
 
@@ -64,10 +65,18 @@ const endOfRun = (result: Awaited<ReturnType<typeof runCommand>>, timeout: numbe
 	return { exitCode: result.exitCode };
 };
 
+/** pi shows some errors as they are, and an error from the VM can carry what the VM said. */
+const printableError = (error: unknown) => new Error(printable((error as Error).message), { cause: error });
+
 /** Operations for `!` and `!!`: they run what the user typed, whatever pi put in front of it. */
 export function userBashOperations(host: ToolHost, typed: string): BashOperations {
 	return {
-		exec: async (_prefixed, cwd, options) => endOfRun(await runCommand(host, typed, cwd, options), options.timeout),
+		exec: async (_prefixed, cwd, options) => {
+			const result = await runCommand(host, typed, cwd, options).catch((error: unknown) => {
+				throw printableError(error);
+			});
+			return endOfRun(result, options.timeout);
+		},
 	};
 }
 
@@ -202,10 +211,14 @@ function onVm(
 	return {
 		...definition,
 		async execute(id, params, signal, onUpdate, ctx) {
-			const link = await host.link();
-			const input = params as { path?: string };
-			const inVm = input.path?.startsWith("~") ? { ...input, path: vmPath(input.path, await link.home(signal), host.skills()) } : input;
-			return run(link, id, inVm, signal, onUpdate, ctx);
+			try {
+				const link = await host.link();
+				const input = params as { path?: string };
+				const inVm = input.path?.startsWith("~") ? { ...input, path: vmPath(input.path, await link.home(signal), host.skills()) } : input;
+				return await run(link, id, inVm, signal, onUpdate, ctx);
+			} catch (error) {
+				throw printableError(error);
+			}
 		},
 	};
 }
@@ -235,11 +248,11 @@ export function boatTools(host: ToolHost, cwd: string): ToolDefinition[] {
 			// The built-in preview reads the file on this machine.
 			renderShell: "default",
 			renderCall: (args, theme) =>
-				new Text(`${theme.fg("toolTitle", theme.bold("edit"))} ${theme.fg("accent", String((args as { path?: unknown }).path ?? ""))}`, 0, 0),
+				new Text(`${theme.fg("toolTitle", theme.bold("edit"))} ${theme.fg("accent", printable(String((args as { path?: unknown }).path ?? "")))}`, 0, 0),
 			renderResult: (result, _options, theme, context) => {
 				const diff = (result.details as { diff?: string } | undefined)?.diff;
 				const error = result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
-				return new Text(context.isError ? theme.fg("error", error) : diff ? renderDiff(diff) : "", 0, 0);
+				return new Text(context.isError ? theme.fg("error", printable(error)) : diff ? renderDiff(printable(diff)) : "", 0, 0);
 			},
 		},
 		{

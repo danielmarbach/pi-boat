@@ -8,6 +8,7 @@ import type {
 	UserBashEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { collectAtClose, deliver, say, statusReport } from "./commands.ts";
+import { printable } from "./commits.ts";
 import { guardToolCall } from "./guard.ts";
 import { remove } from "./remove.ts";
 import { BoatSession } from "./session.ts";
@@ -117,7 +118,7 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 			const current = new BoatSession(pi, ctx, { connectOnly });
 			session = current;
 			if (!connectOnly) current.beforeClose.push((live, signal) => collectAtClose(current, ctx, live, signal));
-			status = (text) => ctx.ui.setStatus("boat", text);
+			status = (text) => ctx.ui.setStatus("boat", text === undefined ? undefined : printable(text));
 			if (!child) {
 				registerTools(ctx);
 				if (!registered) registerCommand();

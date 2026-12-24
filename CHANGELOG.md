@@ -33,5 +33,7 @@ pi-boat — what changed for them, not how it was implemented internally.
 - A boat session stays one when resumed without `--boat`, and so do the sessions started from it with `/new` or
   fork.
 - `pi --boat "prompt"` sends the prompt, although pi reads it as the value of `--boat` and drops it.
+- Text that comes from the VM or the repository is shown with control characters written out, so it can't steer your
+  terminal. Names in `skills` and `exclude` are restricted to letters, digits, `_`, `.`, `:`, `-` and `*`.
 - With `pi-subagents`, children run in the same VM. Launch options and subagent tools that would run commands or
   write files on your machine are blocked.

@@ -206,3 +206,36 @@ describe("a new VM that is far away", () => {
 		assert.equal(boatCalls(world, "new").length, 4);
 	});
 });
+
+describe("text from the VM and the repository", () => {
+	let world: World;
+	const hostile = "\\033]52;c;ZWNobyBwd25lZA==\\007\\033]0;owned\\007";
+	before(async () => {
+		world = await World.start({
+			config: { setup: "setup.sh" },
+			files: { "setup.sh": `printf 'x${hostile}y\\n'; exit 1\n` },
+		});
+		world.git("remote", "add", "origin", "https://example.invalid/\u001b]0;owned\u0007");
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	const controls = /\\u001b|\\u0007/;
+
+	test("reaches the dialog, the messages and the tool results without escape sequences", async () => {
+		const pi = world.pi(["--boat"]);
+		pi.confirm = false;
+		await pi.run(["bash", { command: "true" }]);
+		assert.match(confirmations(pi)[0] ?? "", /Remote: https:\/\/example\.invalid\/<U\+001B>/);
+		assert.doesNotMatch(JSON.stringify(pi.ui), controls);
+		await pi.close();
+
+		const approved = world.pi(["--boat", "--boat-yes"]);
+		const results = await approved.run(["write", { path: "x", content: "y" }], ["bash", { command: "true" }]);
+		for (const result of results) assert.match(result.text, /setup\.sh failed with exit code 1:\nx<U\+001B>\]52/);
+		assert.match(notifications(approved).join("\n"), /x<U\+001B>\]52/);
+		assert.doesNotMatch(JSON.stringify([approved.ui, results.map((result) => result.text)]), controls);
+		await approved.close();
+	});
+});

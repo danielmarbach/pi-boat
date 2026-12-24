@@ -13,6 +13,7 @@ import {
 	writeRecord,
 } from "./binding.ts";
 import { BoatCli } from "./boat-cli.ts";
+import { printable } from "./commits.ts";
 import { type BoatConfig, DEFAULT_EXCLUDE, loadConfig, matchesGlob } from "./config.ts";
 import { VmLink } from "./link.ts";
 import { provision, reconnect } from "./provision.ts";
@@ -83,7 +84,8 @@ export class BoatSession {
 		this.#state = { kind: "preparing" };
 		const signal = this.#abort.signal;
 		this.#prepared = this.#prepare(signal).catch((error: Error) => {
-			this.#state = { kind: "failed", reason: error.message };
+			// Tool results and dialogs show the reason, and it can carry what the VM or the project's files said.
+			this.#state = { kind: "failed", reason: printable(error.message) };
 			if (signal.aborted) return;
 			this.#status("boat: not ready");
 			this.#say(`pi-boat: ${error.message}`, "error");
@@ -396,19 +398,20 @@ export class BoatSession {
 			`Blocked tools: ${config.exclude.join(", ")}`,
 			...(repo.dirty ? [dirty] : []),
 		].join("\n");
-		if (!(await this.#ctx.ui.confirm("Upload this repository to a boat VM?", summary, { signal }))) {
+		if (!(await this.#ctx.ui.confirm("Upload this repository to a boat VM?", printable(summary), { signal }))) {
 			throw new Error("Not approved: no VM was created and nothing was uploaded");
 		}
 		await storeApproval(this.agentDir, repo.root, hash);
 	}
 
 	#status(text: string): void {
-		if (!this.#abort.signal.aborted) this.#ctx.ui.setStatus("boat", text);
+		if (!this.#abort.signal.aborted) this.#ctx.ui.setStatus("boat", printable(text));
 	}
 
 	#say(text: string, level: "warning" | "error"): void {
-		if (this.#ctx.hasUI) this.#ctx.ui.notify(text, level);
-		else process.stderr.write(`${text}\n`);
+		const shown = printable(text);
+		if (this.#ctx.hasUI) this.#ctx.ui.notify(shown, level);
+		else process.stderr.write(`${shown}\n`);
 	}
 }
 
