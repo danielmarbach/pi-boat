@@ -6,14 +6,15 @@ const HOST_CAPABLE = /^(?:read|write|edit|bash|powershell|grep|find|ls|subagent.
 
 export default async function piBoat(pi: ExtensionAPI): Promise<void> {
 	pi.registerFlag("boat", { description: "Run tools in a boat VM", type: "boolean" });
-	pi.registerFlag("boat-yes", { description: "Upload to the boat VM without asking", type: "boolean" });
+	pi.registerFlag("boat-yes", { description: "Upload to the boat VM without asking; implies --boat", type: "boolean" });
 
 	let guards: Guards | undefined;
 	let failure = "it is still loading";
 	const reason = () => `pi-boat failed to load, and nothing runs on your machine instead: ${failure}`;
 	const marked = (ctx: ExtensionContext) =>
 		ctx.sessionManager.getEntries().some((entry) => entry.type === "custom" && entry.customType === "boat");
-	const isBoatSession = (ctx: ExtensionContext) => pi.getFlag("boat") === true || marked(ctx);
+	const flagged = () => pi.getFlag("boat") === true || pi.getFlag("boat-yes") === true;
+	const isBoatSession = (ctx: ExtensionContext) => flagged() || marked(ctx);
 
 	pi.on("session_start", async (event, ctx) => {
 		// A file next to each boat session file: pi writes the session itself only once the model has answered,

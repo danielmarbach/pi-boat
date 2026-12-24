@@ -55,7 +55,7 @@ Confirm the upload, wait for the VM, and work as usual. Ask the agent to commit 
 /boat rm                 # delete the VM when you are done with this repository
 ```
 
-Without `--boat` the extension does nothing.
+Without `--boat` or `--boat-yes` the extension does nothing.
 
 A prompt can go on the command line. Put `--boat` last:
 
@@ -101,7 +101,7 @@ A session started with `--boat` stays a boat session: resuming it, `/new` and fo
 | Flag | What it does |
 |---|---|
 | `--boat` | Use a boat VM |
-| `--boat-yes` | Don't ask before uploading |
+| `--boat-yes` | Don't ask before uploading. Implies `--boat` |
 
 ## Configuration
 
