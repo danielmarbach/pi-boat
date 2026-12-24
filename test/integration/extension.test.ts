@@ -117,15 +117,17 @@ describe("a boat session", () => {
 	test("reads images, large files and file names as the built-in tools do", async () => {
 		const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWmIzwAAAABJRU5ErkJggg==";
 		const pi = world.pi();
-		const [, image, middle, missing] = await pi.run(
+		const [, image, middle, missing, rewritten] = await pi.run(
 			["bash", { command: `echo ${png} | base64 -d > pixel.png; seq 1 200000 > large.txt` }],
 			["read", { path: "pixel.png" }],
 			["read", { path: "large.txt", offset: 150000, limit: 2 }],
 			["read", { path: "no-such-file" }],
+			["bash", { command: "tgrep -n anything ." }],
 		);
 		assert.match(image?.text ?? "", /Read image file pixel\.png \[image\/png\]/);
 		assert.match(middle?.text ?? "", /^150000\n150001\n\n\[50000 more lines in file/);
 		assert.match(missing?.text ?? "", /ENOENT/);
+		assert.match(rewritten?.text ?? "", /tgrep.*not found[\s\S]*PI_TGREP_DISABLED=1[\s\S]*exited with code 127/);
 		await pi.close();
 	});
 

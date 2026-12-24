@@ -97,8 +97,13 @@ export default (pi) => pi.on("session_start", (_event, ctx) => {
 		);
 		world.settings({ packages: [other, PACKAGE, SUBAGENTS] });
 		const pi = world.pi();
-		const results = await pi.run(launch({}), ["bash", { command: "echo ran > sentinel.txt" }]);
-		for (const result of results) assert.match(result.text, /pi-boat is not ready: Subagents could not be made to run in the VM/);
+		const refused = async () => {
+			const results = await pi.run(launch({}), ["bash", { command: "echo ran > sentinel.txt" }]);
+			for (const result of results) assert.match(result.text, /pi-boat is not ready: Subagents could not be made to run in the VM/);
+		};
+		await refused();
+		await pi.prompt("/boat retry");
+		await refused();
 		await pi.close();
 		assert.equal(world.read("sentinel.txt"), "host\n");
 		world.settings({ packages: [PACKAGE, SUBAGENTS] });

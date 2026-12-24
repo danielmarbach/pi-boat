@@ -80,6 +80,9 @@ export async function inspectRepo(cwd: string): Promise<Repo> {
 	const root = await repoRoot(cwd);
 	if (!root) throw new RepoError(`Not a git repository: ${cwd}`);
 	if (/[\n\r]/.test(root) || root === path.parse(root).root) throw new RepoError(`Cannot use the checkout path ${JSON.stringify(root)}`);
+	if (!isInside(root, cwd)) {
+		throw new RepoError(`pi runs in ${cwd}, which is not below the checkout's real path ${root}; start pi from there`);
+	}
 	if (temporaryFolders().some((folder) => isInside(folder, root))) {
 		throw new RepoError(`The checkout is in a temporary folder, which the VM would lose when it stops: ${root}`);
 	}

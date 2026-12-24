@@ -77,7 +77,7 @@ const canary = (name: string) => `canary-${name}-${randomBytes(8).toString("hex"
 
 describe("host secrets", () => {
 	const absent = Object.fromEntries(
-		["environment", "mcp", "shell-prefix", "session", "unselected-skill", "other-branch", "other-tag", "uncommitted", "ssh-config", "settings"].map(
+		["environment", "mcp", "shell-prefix", "session", "unselected-skill", "other-branch", "other-tag", "uncommitted", "ssh-config", "settings", "remote-url"].map(
 			(name) => [name, canary(name)],
 		),
 	) as Record<string, string>;
@@ -101,6 +101,7 @@ describe("host secrets", () => {
 		world.git("tag", "-a", "-m", `${absent["other-tag"]}`, "unmerged");
 		world.git("switch", "-q", "main");
 		world.write("uncommitted.txt", `${absent.uncommitted}\n`);
+		world.git("remote", "add", "origin", `https://user:${absent["remote-url"]}@example.invalid/repo.git`);
 	});
 	after(async () => {
 		await world.close();
@@ -119,6 +120,7 @@ describe("host secrets", () => {
 		assert.match(results[0]?.text ?? "", new RegExp(absent["unselected-skill"] as string));
 		await pi.bash("env; echo $PREFIX_SECRET");
 		await pi.bash("env", true);
+		assert.equal(pi.ui.filter((request) => JSON.stringify(request).includes(absent["remote-url"] as string)).length, 0);
 		const { sessionFile } = (await pi.send({ type: "get_state" })) as { sessionFile: string };
 		assert.match(world.read(sessionFile) ?? "", new RegExp(absent.session as string));
 

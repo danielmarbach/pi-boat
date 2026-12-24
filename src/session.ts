@@ -52,6 +52,7 @@ export class BoatSession {
 	readonly #ctx: ExtensionContext;
 	readonly #connectOnly: boolean;
 	#abort = new AbortController();
+	#precondition: () => void = () => {};
 	#state: State = { kind: "preparing" };
 	#prepared: Promise<void> = Promise.resolve();
 	#exclude: string[] = DEFAULT_EXCLUDE;
@@ -65,12 +66,13 @@ export class BoatSession {
 		this.sessionId = ctx.sessionManager.getSessionId();
 	}
 
-	/** Start preparing; `ready` waits for it. `precondition` failing fails the preparation. */
-	start(precondition: () => void = () => {}): void {
+	/** Start preparing; `ready` waits for it. `precondition` failing fails this preparation and every retry. */
+	start(precondition: () => void = this.#precondition): void {
+		this.#precondition = precondition;
 		this.#abort = new AbortController();
 		this.#state = { kind: "preparing" };
 		const signal = this.#abort.signal;
-		this.#prepared = this.#prepare(signal, precondition).catch((error: Error) => {
+		this.#prepared = this.#prepare(signal).catch((error: Error) => {
 			this.#state = { kind: "failed", reason: error.message };
 			if (signal.aborted) return;
 			this.#status("boat: not ready");
@@ -153,7 +155,7 @@ export class BoatSession {
 		this.#state = { kind: "failed", reason: "disconnected" };
 	}
 
-	async #prepare(signal: AbortSignal, precondition: () => void): Promise<void> {
+	async #prepare(signal: AbortSignal): Promise<void> {
 		this.#status("boat: preparing");
 		const root = await repoRoot(this.#ctx.cwd);
 		const owner = root === undefined ? undefined : OWNERS.get(root);
@@ -161,7 +163,7 @@ export class BoatSession {
 			await this.#connect(root);
 			return;
 		}
-		precondition();
+		this.#precondition();
 		const repo = await inspectRepo(this.#ctx.cwd);
 		const trusted = this.#ctx.isProjectTrusted();
 		if (!trusted && existsSync(path.join(repo.root, ".pi", "boat.json"))) {

@@ -60,13 +60,10 @@ export async function provision(context: ProvisionContext, record: VmRecord | un
 		}
 
 		progress(`connecting to ${vmId}`);
-		const { hostKey, bootId } = await authorizeKey(cli, vmId, key.publicKey, { signal, retryForMs: AUTHORIZE_TIMEOUT_MS });
-		const knownHostsFile = path.join(boatDir(agentDir), "known_hosts", vmId);
-		await writeKnownHosts(knownHostsFile, vmId, hostKey);
-		const endpoint = parseEndpoint(await cli.info(vmId, { signal }));
-		await cli.extend(vmId, config.leaseMinutes * 60, { signal });
+		const { bootId, knownHostsFile, endpoint, roundTripMs } = await reach(context, vmId, key.publicKey).catch((error: Error) => {
+			throw new Error(error.message.includes(vmId) ? error.message : `${error.message} (VM ${vmId})`, { cause: error });
+		});
 
-		const roundTripMs = await measureRoundTrip(endpoint, { signal });
 		const placement = decidePlacement({ roundTripMs, maxRoundTripMs: config.maxRoundTripMs, isNew, replacements });
 		const distance = `${vmId} is ${Math.round(roundTripMs)} ms away (maxRoundTripMs is ${config.maxRoundTripMs})`;
 		if (placement === "replace") {
@@ -84,6 +81,16 @@ export async function provision(context: ProvisionContext, record: VmRecord | un
 	}
 }
 
+/** Authorize the key, pin the host key, start the lease and measure the distance. */
+async function reach({ cli, agentDir, config, signal }: ProvisionContext, vmId: string, publicKey: string) {
+	const { hostKey, bootId } = await authorizeKey(cli, vmId, publicKey, { signal, retryForMs: AUTHORIZE_TIMEOUT_MS });
+	const knownHostsFile = path.join(boatDir(agentDir), "known_hosts", vmId);
+	await writeKnownHosts(knownHostsFile, vmId, hostKey);
+	const endpoint = parseEndpoint(await cli.info(vmId, { signal }));
+	await cli.extend(vmId, config.leaseMinutes * 60, { signal });
+	return { bootId, knownHostsFile, endpoint, roundTripMs: await measureRoundTrip(endpoint, { signal }) };
+}
+
 /** Bring a recorded VM to a usable state; false when it no longer exists. */
 async function usable({ cli, signal, progress }: ProvisionContext, vmId: string): Promise<boolean> {
 	const deadline = Date.now() + READY_TIMEOUT_MS;
@@ -96,7 +103,7 @@ async function usable({ cli, signal, progress }: ProvisionContext, vmId: string)
 			throw error;
 		}
 		if (state === "ready" || state === "idle") return true;
-		if (state === "error") throw new Error(`The VM ${vmId} is in the error state; remove it before going on`);
+		if (state === "error") throw new Error(`The VM ${vmId} is in the error state; delete it with \`boat delete ${vmId}\``);
 		if (Date.now() > deadline) throw new Error(`The VM ${vmId} is still ${state}`);
 		if (!resumed && (state === "stopped" || state === "archived")) {
 			progress(`resuming ${vmId}`);
