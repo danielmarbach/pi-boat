@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import type { PiRpc } from "../fixture/pi-rpc.ts";
+import { type Vm, World } from "../fixture/world.ts";
+
+const script = (...calls: [string, object][]) => `go <script>${JSON.stringify(calls)}</script>`;
+
+const run = async (pi: PiRpc, command: string) => {
+	const [result] = await pi.run(["bash", { command }]);
+	return result as { text: string; isError: boolean };
+};
+
+const boatCalls = (world: World, verb: string) =>
+	existsSync(path.join(world.directory, "calls.jsonl")) ? world.boat.calls().filter((call) => call[0] === verb) : [];
+
+const confirmations = (pi: PiRpc) => pi.ui.filter((request) => request.method === "confirm").map((request) => String(request.message));
+
+const notifications = (pi: PiRpc) => pi.ui.filter((request) => request.method === "notify").map((request) => String(request.message));
+
+const userConfig = (world: World, config: object) => world.write(path.join(world.agentDir, "boat.json"), JSON.stringify(config));
+
+/** Stop the VM as boat does: the disk stays, the machine is gone. */
+function stopVm(world: World, vm: Vm = world.vm): void {
+	vm.container.stop();
+	world.boat.update((state) => {
+		(state.sandboxes[vm.id] as { state: string }).state = "stopped";
+	});
+}
+
+describe("approval", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start();
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("without a UI, --boat-yes is required and nothing happens without it", async () => {
+		const prompt = script(["bash", { command: "echo ran > sentinel.txt" }]);
+		const refused = await world.print(["--boat", "-p", prompt]);
+		assert.match(refused.stderr, /needs your approval.*--boat-yes/s);
+		assert.equal(boatCalls(world, "new").length, 0);
+		assert.equal(world.read("sentinel.txt"), "host\n");
+
+		const approved = await world.print(["--boat", "--boat-yes", "-p", prompt]);
+		assert.equal(approved.code, 0, approved.stderr);
+		assert.equal(world.inVm("cat sentinel.txt"), "ran\n");
+		assert.equal(world.read("sentinel.txt"), "host\n");
+		assert.equal(boatCalls(world, "new").length, 1);
+	});
+
+	test("refused: no VM, nothing runs; /boat retry asks again", async () => {
+		userConfig(world, { exclude: ["asks_again"] });
+		const before = world.boat.calls().length;
+		const pi = world.pi();
+		pi.confirm = false;
+		const result = await run(pi, "echo ran > sentinel.txt");
+		assert.equal(result.isError, true);
+		assert.match(result.text, /Not approved: no VM was created and nothing was uploaded/);
+		assert.equal(world.boat.calls().length, before);
+		assert.equal(world.read("sentinel.txt"), "host\n");
+		pi.confirm = true;
+		await pi.prompt("/boat retry");
+		assert.equal(confirmations(pi).length, 2);
+		assert.equal((await run(pi, "echo ok")).text, "ok\n");
+		await pi.prompt("/boat");
+		assert.match(notifications(pi).at(-1) ?? "", /VM bx_test0001: ready\nSSH 127\.0\.0\.1:\d+\nBranch main/);
+		await pi.close();
+	});
+
+	test("asks once, again after a change, and says what is not uploaded", async () => {
+		world.write("uncommitted.txt", "only on the host\n");
+		let pi = world.pi();
+		const result = await run(pi, "test -e uncommitted.txt || echo not here");
+		assert.equal(result.text, "not here\n");
+		assert.deepEqual(confirmations(pi), []);
+		assert.ok(notifications(pi).includes("pi-boat: Uncommitted changes are not uploaded."));
+		await pi.close();
+
+		userConfig(world, { exclude: ["changed"] });
+		pi = world.pi();
+		await run(pi, "true");
+		assert.equal(confirmations(pi).length, 1);
+		assert.match(confirmations(pi)[0] as string, /Blocked tools: .*changed\nUncommitted changes are not uploaded\./s);
+		await pi.close();
+	});
+});
+
+describe("between two sessions", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start({
+			config: { setup: ".boat/setup.sh" },
+			files: { ".boat/setup.sh": "echo run >> ~/setup-runs\n", "packages/app/readme": "sub\n" },
+		});
+		world.git("tag", "v1");
+		world.git("branch", "not-uploaded");
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("uploads the branch and its tags, runs setup once, resumes a stopped VM and fast-forwards it", async () => {
+		let pi = world.pi(["--boat", "--approve"], path.join(world.repo, "packages/app"));
+		assert.equal((await run(pi, "pwd; git log --format=%s | wc -l; git tag; git branch --format='%(refname:short)'; git remote")).text, `${world.repo}/packages/app\n1\nv1\nmain\n`);
+		await pi.close();
+		const first = world.record() as { endpoint: { port: number } };
+
+		stopVm(world);
+		world.boat.update((state) => {
+			(state.sandboxes[world.vm.id] as { execFailuresAfterResume: number }).execFailuresAfterResume = 2;
+		});
+		world.commit({ "new.txt": "added later\n" });
+
+		pi = world.pi(["--boat", "--approve"]);
+		assert.equal((await run(pi, "cat new.txt ~/setup-runs; git status --porcelain")).text, "added later\nrun\n");
+		assert.deepEqual(boatCalls(world, "resume"), [["resume", world.vm.id, "--no-env", "--json"]]);
+		assert.equal(boatCalls(world, "new").length, 1);
+		assert.notEqual((world.record() as typeof first).endpoint.port, first.endpoint.port);
+
+		// Stopped while pi runs: a definite error, and /boat retry brings it back.
+		stopVm(world);
+		const lost = await run(pi, "true");
+		assert.equal(lost.isError, true);
+		assert.match(lost.text, /VM bx_test0001 is stopped/);
+		await pi.prompt("/boat retry");
+		assert.equal((await run(pi, "echo back")).text, "back\n");
+		await pi.close();
+
+		world.commit({ ".boat/setup.sh": "echo changed >> ~/setup-runs\n" });
+		pi = world.pi(["--boat", "--approve", "--boat-yes"]);
+		assert.equal((await run(pi, "cat ~/setup-runs")).text, "run\nchanged\n");
+		await pi.close();
+	});
+
+	test("keeps commits made in the VM, and stops when the branch can't fast-forward", async () => {
+		let pi = world.pi(["--boat", "--approve", "--boat-yes"]);
+		assert.equal((await run(pi, "echo work > vm.txt && git add vm.txt && git commit -qm 'vm work' && echo ok")).text, "ok\n");
+		await pi.close();
+
+		// Only the VM moved: nothing to upload.
+		pi = world.pi(["--boat", "--approve", "--boat-yes"]);
+		assert.equal((await run(pi, "git log -1 --format=%s")).text, "vm work\n");
+		await pi.close();
+
+		world.commit({ "host.txt": "host work\n" });
+		pi = world.pi(["--boat", "--approve", "--boat-yes"]);
+		const refused = await run(pi, "git log -1 --format=%s");
+		assert.equal(refused.isError, true);
+		assert.match(refused.text, /The branch main in the VM can't be fast-forwarded to yours/);
+		await pi.close();
+		assert.equal(world.inVm("git log -1 --format=%s; test -e host.txt || echo not uploaded"), "vm work\nnot uploaded\n");
+
+		world.git("switch", "-q", "not-uploaded");
+		pi = world.pi(["--boat", "--approve", "--boat-yes"]);
+		assert.match((await run(pi, "true")).text, /The VM holds the branch main/);
+		await pi.close();
+		world.git("switch", "-q", "main");
+	});
+});
+
+describe("a new VM that is far away", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start({ vms: 4 });
+		userConfig(world, { maxRoundTripMs: 0.000_001 });
+		world.boat.update((state) => {
+			state.keepContainers = true;
+		});
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("is replaced before anything is uploaded, three times at most; a recorded one is kept", async () => {
+		let pi = world.pi();
+		assert.equal((await run(pi, "cat sentinel.txt")).text, "host\n");
+		assert.ok(notifications(pi).some((message) => /bx_test0004 is \d+ ms away.*commands will feel slow/.test(message)));
+		await pi.close();
+
+		assert.deepEqual(
+			boatCalls(world, "delete").map((call) => call[1]),
+			["bx_test0001", "bx_test0002", "bx_test0003"],
+		);
+		for (const vm of world.vms.slice(0, 3)) {
+			assert.equal(vm.container.shell('test -e "$1" || test -e ~/.pi-boat || echo nothing uploaded', world.repo), "nothing uploaded\n", vm.id);
+		}
+
+		pi = world.pi();
+		await run(pi, "true");
+		await pi.close();
+		assert.equal(boatCalls(world, "delete").length, 3);
+		assert.equal(boatCalls(world, "new").length, 4);
+	});
+});
