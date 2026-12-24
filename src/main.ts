@@ -1,6 +1,7 @@
 import type {
 	ExtensionAPI,
 	ExtensionContext,
+	SessionStartEvent,
 	ToolCallEvent,
 	ToolCallEventResult,
 	UserBashEvent,
@@ -9,12 +10,13 @@ import type {
 import { guardToolCall } from "./guard.ts";
 import { BoatSession } from "./session.ts";
 import { requireChildExtension } from "./subagents.ts";
+import { submitSwallowedPrompts } from "./swallowed-prompt.ts";
 import { boatTools, type ToolHost, userBashOperations } from "./tools.ts";
 import type { LoadedSkill } from "./vm-operations.ts";
 
 /** What the entry file and the child extension delegate to, in a boat session only. */
 export interface Guards {
-	start(ctx: ExtensionContext): Promise<void>;
+	start(ctx: ExtensionContext, reason?: SessionStartEvent["reason"]): Promise<void>;
 	toolCall(event: ToolCallEvent, ctx: ExtensionContext): Promise<ToolCallEventResult | undefined>;
 	userBash(event: UserBashEvent): UserBashEventResult;
 }
@@ -94,7 +96,7 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 	pi.on("session_shutdown", close);
 
 	return {
-		async start(ctx) {
+		async start(ctx, reason) {
 			// pi can start the same session twice.
 			if (session?.sessionId === ctx.sessionManager.getSessionId()) return;
 			await close();
@@ -120,6 +122,7 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 			});
 			// Throwing here makes pi-subagents refuse the launch.
 			if (child) await current.ready();
+			else if (reason === "startup" && !connectOnly) await submitSwallowedPrompts(pi, ctx, process.argv.slice(2));
 		},
 
 		async toolCall(event, ctx) {

@@ -25,7 +25,7 @@ export default async function piBoat(pi: ExtensionAPI): Promise<void> {
 			fs.existsSync(`${event.previousSessionFile}.boat`);
 		if (!inherited && !isBoatSession(ctx)) return;
 		if (!marked(ctx)) pi.appendEntry("boat", { version: 1 });
-		if (guards) await guards.start(ctx);
+		if (guards) await guards.start(ctx, event.reason);
 		else ctx.ui.notify(reason(), "error");
 		const file = ctx.sessionManager.getSessionFile();
 		if (!file) return;

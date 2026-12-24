@@ -22,5 +22,6 @@ pi-boat — what changed for them, not how it was implemented internally.
 - `/boat status` and `/boat retry`.
 - A boat session stays one when resumed without `--boat`, and so do the sessions started from it with `/new` or
   fork.
+- `pi --boat "prompt"` sends the prompt, although pi reads it as the value of `--boat` and drops it.
 - With `pi-subagents`, children run in the same VM. Launch options and subagent tools that would run commands or
   write files on your machine are blocked.

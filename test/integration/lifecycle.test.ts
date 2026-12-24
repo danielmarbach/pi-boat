@@ -52,6 +52,16 @@ describe("approval", () => {
 		assert.equal(boatCalls(world, "new").length, 1);
 	});
 
+	test("a prompt after --boat is submitted, not lost, also when pi -p would end at once", async () => {
+		const prompt = script(["bash", { command: "echo swallowed >> sentinel.txt" }]);
+		const result = await world.print(["--boat-yes", "-p", "--boat", prompt]);
+		assert.equal(result.code, 0, result.stderr);
+		assert.match(result.stderr, /as the value of --boat; it is sent as your prompt\. Put --boat last\./);
+		assert.equal(result.stdout, "done\n");
+		assert.match(world.inVm("cat sentinel.txt"), /swallowed/);
+		assert.equal(world.read("sentinel.txt"), "host\n");
+	});
+
 	test("refused: no VM, nothing runs; /boat retry asks again", async () => {
 		userConfig(world, { exclude: ["asks_again"] });
 		const before = world.boat.calls().length;
