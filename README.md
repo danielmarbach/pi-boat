@@ -397,7 +397,8 @@ It forgets the VM only after boat confirms it is gone. Commits you didn't delive
 - Submodules and Git LFS objects are not uploaded. Tags added later to commits that are already uploaded aren't either.
 - Cancel and timeout stop the command and its child processes. Work it handed to a service, such as a Docker container,
   keeps running. Processes left in the background after a command ends keep running; their output is dropped.
-- Output of one command is kept up to 50 MB.
+- Output of one command is kept up to 50 MB. If the VM sends more than that, pi-boat stops following the command and
+  asks the VM to kill it. What else the VM answers, such as a search result, is limited to 8 MB.
 - A single command argument over 128 KiB fails.
 - `find` doesn't list empty folders.
 

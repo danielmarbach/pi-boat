@@ -45,6 +45,29 @@ export class JobLostError extends Error {
 	override name = "JobLostError";
 }
 
+export class OutputLimitError extends Error {
+	override name = "OutputLimitError";
+}
+
+/** Keep what `run` hands over, and abort it once that is more than `limit` bytes: the VM decides how much it sends. */
+export async function boundedOutput<T>(
+	limit: number,
+	signal: AbortSignal,
+	run: (signal: AbortSignal, keep: (into: Uint8Array[]) => (bytes: Uint8Array) => void) => Promise<T>,
+): Promise<T> {
+	const flood = new AbortController();
+	const tooMuch = new OutputLimitError(`The VM sent more than ${limit / 1024 / 1024} MB of output`);
+	let size = 0;
+	const keep = (into: Uint8Array[]) => (bytes: Uint8Array) => {
+		size += bytes.length;
+		if (size > limit) flood.abort(tooMuch);
+		else into.push(bytes);
+	};
+	const result = await run(AbortSignal.any([signal, flood.signal]), keep);
+	if (flood.signal.aborted) throw tooMuch;
+	return result;
+}
+
 export class CancelUnconfirmedError extends Error {
 	override name = "CancelUnconfirmedError";
 }
@@ -81,6 +104,11 @@ export interface JobClientOptions {
 const LOG_CAP_BYTES = 50 * 1024 * 1024;
 const LOG_MAX_AGE_SECONDS = 24 * 60 * 60;
 const NOT_INSTALLED = 97;
+/** The most a program that doesn't run as a job may print. */
+export const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+// The supervisor's note that it cut the log comes on top of the cap.
+const LOG_SLACK_BYTES = 64 * 1024;
+const MAX_STDERR_CHARS = 64 * 1024;
 
 const SUPERVISOR = readFileSync(new URL("../vm/job.py", import.meta.url));
 const SUPERVISOR_HASH = createHash("sha256").update(SUPERVISOR).digest("hex");
@@ -189,11 +217,17 @@ export class JobClient {
 
 			let end: Extract<Control, { boat: "end" }> | undefined;
 			let lost: string | undefined;
+			// The VM keeps the log below its cap, unless somebody there replaced the supervisor.
+			const flood = new AbortController();
 			try {
 				await this.#supervisor(
 					args,
-					cancel ?? signal,
+					AbortSignal.any([cancel ?? signal, flood.signal]),
 					(bytes) => {
+						if (flood.signal.aborted || offset + bytes.length > this.#options.logCapBytes + LOG_SLACK_BYTES) {
+							flood.abort();
+							return;
+						}
 						connected();
 						offset += bytes.length;
 						request.onData(Buffer.from(bytes));
@@ -208,6 +242,7 @@ export class JobClient {
 					},
 				);
 			} catch (error) {
+				if (flood.signal.aborted) return this.#stopFlood(jobId, offset);
 				if (!cancel && signal.aborted) continue;
 				if (!(error instanceof VmConnectionError) && !cancel?.aborted) throw error;
 				const problem = await this.#problem(cancel ?? signal);
@@ -219,6 +254,7 @@ export class JobClient {
 				continue;
 			}
 
+			if (flood.signal.aborted) return this.#stopFlood(jobId, offset);
 			if (lost !== undefined) {
 				if (cancel) throw unconfirmed(lost);
 				throw new JobLostError(`The job is lost: ${lost}. It was not started again.`);
@@ -238,10 +274,18 @@ export class JobClient {
 		}
 	}
 
+	async #stopFlood(jobId: string, offset: number): Promise<never> {
+		const signal = AbortSignal.timeout(this.#options.cancelTimeoutMs);
+		await this.#supervisor(["kill", jobId, "--offset", String(offset)], signal, () => {}, () => {}).catch(() => {});
+		throw new OutputLimitError(
+			"The VM sent more output than the log may hold. pi-boat stopped following the command and asked the VM to kill it.",
+		);
+	}
+
 	/** The commands of the jobs that are still running. */
 	async running(signal: AbortSignal = AbortSignal.timeout(30_000)): Promise<string[]> {
 		const output: Uint8Array[] = [];
-		await this.#supervisor(["running"], signal, (bytes) => output.push(bytes), () => {});
+		await boundedOutput(MAX_OUTPUT_BYTES, signal, (bounded, keep) => this.#supervisor(["running"], bounded, keep(output), () => {}));
 		const commands: unknown = JSON.parse(Buffer.concat(output).toString("utf8"));
 		if (!Array.isArray(commands) || !commands.every((command) => typeof command === "string")) {
 			throw new Error("The job supervisor listed no jobs");
@@ -280,7 +324,7 @@ export class JobClient {
 				onStdout,
 				onStderr: (bytes) => {
 					const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
-					pending = lines.pop() ?? "";
+					pending = (lines.pop() ?? "").slice(-MAX_STDERR_CHARS);
 					// Nothing may throw here: pi-env calls this from the connection's data handler.
 					for (const line of lines) {
 						const message = line.startsWith('{"boat": ') ? parseControl(line) : undefined;
@@ -305,7 +349,7 @@ export class JobClient {
 			signal,
 			onStdout: () => {},
 			onStderr: (bytes) => {
-				diagnostics += Buffer.from(bytes).toString("utf8");
+				diagnostics = (diagnostics + Buffer.from(bytes).toString("utf8")).slice(-4000);
 			},
 		});
 		if (code !== 0) throw new Error(`Cannot install the job supervisor in the VM: ${diagnostics.trim()}`);

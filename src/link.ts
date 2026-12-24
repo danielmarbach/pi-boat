@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { type Connection, isConnectionLost, RemoteError, sshConnection } from "@earendil-works/pi-env";
 import { type BoatCli, vmProblem } from "./boat-cli.ts";
 import { runOverPiEnv } from "./job-vm.ts";
-import { JobClient } from "./jobs.ts";
+import { boundedOutput, JobClient, MAX_OUTPUT_BYTES } from "./jobs.ts";
 import { type Endpoint, piEnvTarget } from "./ssh.ts";
 
 /** pi-env's frame-friendly size for one read or write. */
@@ -69,13 +69,15 @@ export class VmLink {
 		const signal = options.signal ?? new AbortController().signal;
 		const exitCode = await this.#explained(
 			() =>
-				runOverPiEnv(this.connection, {
-					argv,
-					...(options.stdin ? { stdin: options.stdin } : {}),
-					signal,
-					onStdout: (bytes) => stdout.push(bytes),
-					onStderr: (bytes) => stderr.push(bytes),
-				}),
+				boundedOutput(MAX_OUTPUT_BYTES, signal, (bounded, keep) =>
+					runOverPiEnv(this.connection, {
+						argv,
+						...(options.stdin ? { stdin: options.stdin } : {}),
+						signal: bounded,
+						onStdout: keep(stdout),
+						onStderr: keep(stderr),
+					}),
+				),
 			signal,
 		);
 		return { exitCode, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr).toString("utf8") };
