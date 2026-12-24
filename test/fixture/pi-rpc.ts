@@ -27,6 +27,8 @@ export class PiRpc {
 	confirm = true;
 	/** The answers to the next selections, in order; a selection without one is cancelled, as is every editor. */
 	readonly selections: string[] = [];
+	/** Runs while a dialog is open, before it is answered. */
+	onDialog: (request: Json) => void = () => {};
 	stderr = "";
 	readonly events: Json[] = [];
 	readonly #child: ChildProcessWithoutNullStreams;
@@ -64,6 +66,7 @@ export class PiRpc {
 		}
 		if (message.type === "extension_ui_request") {
 			this.ui.push(message);
+			this.onDialog(message);
 			const answer = (value: Json) => this.#write({ type: "extension_ui_response", id: message.id, ...value });
 			if (message.method === "confirm") answer({ confirmed: this.confirm });
 			if (message.method === "select") {

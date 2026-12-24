@@ -175,6 +175,20 @@ describe("delivery without the fast-forward", () => {
 		await pi.close();
 	});
 
+	test("does not fast-forward another branch that was checked out while it asked", async () => {
+		const pi = start(world);
+		await work(pi, "six");
+		const before = head(world);
+		pi.onDialog = (request) => {
+			if (String(request.title).startsWith("Fast-forward ")) world.git("checkout", "-q", "-b", "elsewhere");
+		};
+		assert.match(await deliver(pi), /main was not fast-forwarded: your checkout is not on main/);
+		assert.equal(head(world), before);
+		world.git("checkout", "-q", "main");
+		world.git("branch", "-q", "-D", "elsewhere");
+		await pi.close();
+	});
+
 	test("a delivery that is cancelled changes nothing", async () => {
 		const pi = start(world);
 		await work(pi, "three");

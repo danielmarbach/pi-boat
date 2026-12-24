@@ -132,14 +132,18 @@ export async function deliver(session: BoatSession, ctx: ExtensionContext): Prom
 		say(ctx, `Delivered ${commits(range.length)} to ${target}, ${signing.sign ? "signed and verified" : "not signed"}.`);
 
 		if (!(await isAncestor(root, tip, `refs/heads/${branch}`))) {
+			const notForwarded = (why: string) => say(ctx, `${branch} was not fast-forwarded: ${why}. Merge ${target} when you are ready.`, "warning");
 			const blocker = await fastForwardBlocker(root, branch, tip);
-			if (blocker) {
-				say(ctx, `${branch} was not fast-forwarded: ${blocker}. Merge ${target} when you are ready.`, "warning");
-				return;
-			}
+			if (blocker) return notForwarded(blocker);
 			const note = risky.length > 0 ? `It changes ${risky.length === 1 ? risky[0] : `${risky.length} files`} listed above.` : "";
 			if (!(await ctx.ui.confirm(`Fast-forward ${branch} to ${target}?`, note))) return;
-			await session.locked(root, () => fastForward(root, tip));
+			// The checkout can have changed while the question was open.
+			const blocked = await session.locked(root, async () => {
+				const why = await fastForwardBlocker(root, branch, tip);
+				if (why === undefined) await fastForward(root, tip);
+				return why;
+			});
+			if (blocked !== undefined) return notForwarded(blocked);
 		}
 		await session.locked(root, async () => {
 			try {
