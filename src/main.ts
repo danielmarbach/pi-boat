@@ -7,6 +7,7 @@ import type {
 	UserBashEvent,
 	UserBashEventResult,
 } from "@earendil-works/pi-coding-agent";
+import { collectAtClose, deliver, say, statusReport } from "./commands.ts";
 import { guardToolCall } from "./guard.ts";
 import { BoatSession } from "./session.ts";
 import { requireChildExtension } from "./subagents.ts";
@@ -62,19 +63,29 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 	// A child's tools are registered while it loads: pi-subagents adds a `bash` that runs on this machine unless it sees one.
 	if (child) for (const tool of boatTools(host, process.cwd())) pi.registerTool(tool);
 
+	const verbs: Record<string, (session: BoatSession, ctx: ExtensionContext) => Promise<void>> = {
+		status: async (current, ctx) => say(ctx, await statusReport(current)),
+		retry: async (current, ctx) => {
+			await current.retry();
+			say(ctx, await statusReport(current));
+		},
+		deliver,
+	};
+
 	const registerCommand = () => {
 		pi.registerCommand("boat", {
-			description: "The boat VM of this session: status, retry",
+			description: `The boat VM of this session: ${Object.keys(verbs).join(", ")}`,
 			getArgumentCompletions: (prefix) =>
-				["status", "retry"].filter((verb) => verb.startsWith(prefix)).map((verb) => ({ value: verb, label: verb })),
+				Object.keys(verbs)
+					.filter((verb) => verb.startsWith(prefix))
+					.map((verb) => ({ value: verb, label: verb })),
 			handler: async (args, ctx) => {
-				const verb = args.trim() || "status";
-				if (!session || (verb !== "status" && verb !== "retry")) {
-					ctx.ui.notify("Usage: /boat status | retry", "warning");
+				const run = verbs[args.trim() || "status"];
+				if (!session || !run) {
+					say(ctx, `Usage: /boat ${Object.keys(verbs).join(" | ")}`, "warning");
 					return;
 				}
-				if (verb === "retry") await session.retry();
-				ctx.ui.notify(await session.status(), "info");
+				await run(session, ctx).catch((error: Error) => say(ctx, `pi-boat: ${error.message}`, "error"));
 			},
 		});
 	};
@@ -103,6 +114,7 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 			const connectOnly = child || process.env.PI_SUBAGENT_CHILD === "1";
 			const current = new BoatSession(pi, ctx, { connectOnly });
 			session = current;
+			if (!connectOnly) current.beforeClose.push((live, signal) => collectAtClose(current, ctx, live, signal));
 			status = (text) => ctx.ui.setStatus("boat", text);
 			if (!child) {
 				registerTools(ctx);

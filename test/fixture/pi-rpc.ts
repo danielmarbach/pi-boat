@@ -25,6 +25,8 @@ export class PiRpc {
 	readonly ui: Json[] = [];
 	/** The answer to every confirmation. */
 	confirm = true;
+	/** The answers to the next selections, in order; a selection without one is cancelled, as is every editor. */
+	readonly selections: string[] = [];
 	stderr = "";
 	readonly events: Json[] = [];
 	readonly #child: ChildProcessWithoutNullStreams;
@@ -60,7 +62,13 @@ export class PiRpc {
 		}
 		if (message.type === "extension_ui_request") {
 			this.ui.push(message);
-			if (message.method === "confirm") this.#write({ type: "extension_ui_response", id: message.id, confirmed: this.confirm });
+			const answer = (value: Json) => this.#write({ type: "extension_ui_response", id: message.id, ...value });
+			if (message.method === "confirm") answer({ confirmed: this.confirm });
+			if (message.method === "select") {
+				const value = this.selections.shift();
+				answer(value === undefined ? { cancelled: true } : { value });
+			}
+			if (message.method === "editor") answer({ cancelled: true });
 		}
 		this.events.push(message);
 		this.#changed();

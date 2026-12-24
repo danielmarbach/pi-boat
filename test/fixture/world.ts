@@ -29,6 +29,10 @@ export interface WorldOptions {
 	config?: object;
 	/** Committed files besides the sentinel. */
 	files?: Record<string, string>;
+	/** The branch of the repository; `main` by default. */
+	branch?: string;
+	/** Give the host an identity and a throwaway ssh signing key, in a git config of the test. */
+	signing?: boolean;
 }
 
 // pi-boat refuses checkouts in temporary folders, and pi distrusts a project below a folder with `.agents/skills`.
@@ -64,11 +68,13 @@ export class World {
 			PI_OFFLINE: "1",
 			PI_BOAT_TEST_DUMP: this.dump,
 			GIT_CONFIG_GLOBAL: "/dev/null",
+			GIT_CONFIG_NOSYSTEM: "1",
 			DOCKER_CONFIG: process.env.DOCKER_CONFIG ?? path.join(homedir(), ".docker"),
 			...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
 		};
 		this.settings({ packages: options.packages ?? [PACKAGE], ...options.settings });
-		this.git("init", "-q", "-b", "main");
+		if (options.signing) this.#configureSigning();
+		this.git("init", "-q", "-b", options.branch ?? "main");
 		this.commit({
 			"sentinel.txt": "host\n",
 			...(options.config ? { ".pi/boat.json": JSON.stringify(options.config) } : {}),
@@ -82,6 +88,19 @@ export class World {
 		const world = new World(mkdtempSync(path.join(WORK_ROOT, "pi-boat-test-")), options);
 		for (let index = 0; index < (options.vms ?? 1); index++) await world.addVm();
 		return world;
+	}
+
+	/** The public key the host signs with. */
+	get signingKey(): string {
+		return readFileSync(path.join(this.directory, "signing-key.pub"), "utf8");
+	}
+
+	#configureSigning(): void {
+		const key = path.join(this.directory, "signing-key");
+		execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "pi-boat test", "-f", key]);
+		const config = path.join(this.directory, "gitconfig");
+		writeFileSync(config, `[user]\n\tname = Host User\n\temail = host@example.invalid\n\tsigningkey = ${key}\n[gpg]\n\tformat = ssh\n`);
+		this.env.GIT_CONFIG_GLOBAL = config;
 	}
 
 	settings(settings: object): void {
@@ -122,7 +141,7 @@ export class World {
 	git(...args: string[]): string {
 		return execFileSync("git", ["-C", this.repo, "-c", "user.name=t", "-c", "user.email=t@localhost", ...args], {
 			encoding: "utf8",
-			env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" },
+			env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
 		});
 	}
 

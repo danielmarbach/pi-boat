@@ -18,6 +18,10 @@ export interface ProvisionContext {
 	warn: (text: string) => void;
 }
 
+type ReachContext = Pick<ProvisionContext, "cli" | "agentDir" | "signal" | "progress"> & {
+	config: Pick<BoatConfig, "leaseMinutes">;
+};
+
 export interface Provisioned {
 	link: VmLink;
 	address: VmAddress;
@@ -81,8 +85,17 @@ export async function provision(context: ProvisionContext, record: VmRecord | un
 	}
 }
 
+/** The recorded VM for a command of the user: resumed if it was stopped, never created or replaced. */
+export async function reconnect(context: ReachContext, vmId: string): Promise<Provisioned> {
+	const key = await ensureKeyPair(path.join(boatDir(context.agentDir), "key"));
+	if (!(await usable(context, vmId))) throw new BoatGoneError(`The VM ${vmId} of this repository no longer exists`);
+	const { bootId, knownHostsFile, endpoint } = await reach(context, vmId, key.publicKey);
+	const address = { vmId, endpoint, identityFile: key.privateKeyPath, knownHostsFile, bootId };
+	return { link: new VmLink(context.cli, address), address };
+}
+
 /** Authorize the key, pin the host key, start the lease and measure the distance. */
-async function reach({ cli, agentDir, config, signal }: ProvisionContext, vmId: string, publicKey: string) {
+async function reach({ cli, agentDir, config, signal }: ReachContext, vmId: string, publicKey: string) {
 	const { hostKey, bootId } = await authorizeKey(cli, vmId, publicKey, { signal, retryForMs: AUTHORIZE_TIMEOUT_MS });
 	const knownHostsFile = path.join(boatDir(agentDir), "known_hosts", vmId);
 	await writeKnownHosts(knownHostsFile, vmId, hostKey);
@@ -92,7 +105,7 @@ async function reach({ cli, agentDir, config, signal }: ProvisionContext, vmId: 
 }
 
 /** Bring a recorded VM to a usable state; false when it no longer exists. */
-async function usable({ cli, signal, progress }: ProvisionContext, vmId: string): Promise<boolean> {
+async function usable({ cli, signal, progress }: ReachContext, vmId: string): Promise<boolean> {
 	const deadline = Date.now() + READY_TIMEOUT_MS;
 	for (let resumed = false; ; ) {
 		let state: string;

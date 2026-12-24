@@ -1,0 +1,147 @@
+// What `/boat` does with the commits of the VM.
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { diffStat, fullDiff, readRange, riskyPaths } from "./commits.ts";
+import {
+	deliveryBranch,
+	fastForward,
+	fastForwardBlocker,
+	readMap,
+	recreate,
+	setDeliveryBranch,
+	signingSetup,
+	undelivered,
+	writeMap,
+} from "./deliver.ts";
+import { isAncestor } from "./repo.ts";
+import type { BoatSession, LiveVm } from "./session.ts";
+import { adoptDelivered, collect } from "./vm-commits.ts";
+
+export function say(ctx: ExtensionContext, text: string, level: "info" | "warning" | "error" = "info"): void {
+	if (ctx.hasUI) ctx.ui.notify(text, level);
+	else process.stderr.write(`${text}\n`);
+}
+
+const commits = (count: number) => (count === 1 ? "1 commit" : `${count} commits`);
+
+/** Collect, and count what is not delivered yet. */
+async function collectOpen(session: BoatSession, { link, binding }: LiveVm, signal?: AbortSignal): Promise<number> {
+	const { repoPath, vmId, baseCommit } = binding;
+	return session.locked(
+		repoPath,
+		async () => {
+			const tip = await collect(link, binding, signal);
+			return (await undelivered(repoPath, vmId, baseCommit, tip)).length;
+		},
+		signal,
+	);
+}
+
+const waiting = (count: number) => `${commits(count)} of the VM not delivered yet: /boat deliver`;
+
+export async function statusReport(session: BoatSession): Promise<string> {
+	const text = await session.status();
+	if (!session.live()) return text;
+	const open = await session
+		.withVm((vm) => collectOpen(session, vm))
+		.then(
+			(count) => (count > 0 ? waiting(count) : "No commits waiting for delivery"),
+			(error: Error) => `The VM's commits could not be collected: ${error.message}`,
+		);
+	return `${text}\n${open}`;
+}
+
+/** At the end of a session, so that the commits are on the host even if the VM is not reachable later. */
+export async function collectAtClose(session: BoatSession, ctx: ExtensionContext, vm: LiveVm, signal: AbortSignal): Promise<void> {
+	const open = await collectOpen(session, vm, signal);
+	if (open > 0) say(ctx, `pi-boat: ${waiting(open)}`);
+}
+
+const DELIVER = "Deliver";
+const DIFF = "Show the full diff";
+const CANCEL = "Cancel";
+
+/**
+ * Show the VM's commits, ask, re-create them signed on `boat/<branch>`, and offer to fast-forward the branch. When
+ * the branch then has them, the VM's branch moves on to them.
+ */
+export async function deliver(session: BoatSession, ctx: ExtensionContext): Promise<void> {
+	if (!ctx.hasUI) {
+		say(ctx, "pi-boat: /boat deliver asks before it signs anything, so it needs pi's UI", "error");
+		return;
+	}
+	await session.withVm(async ({ link, binding }) => {
+		const { repoPath: root, vmId, branch, baseCommit: base } = binding;
+		const vmTip = await session.locked(root, () => collect(link, binding));
+		const range = await readRange(root, base, vmTip);
+		if (range.length === 0) {
+			say(ctx, "The VM has no new commits.");
+			return;
+		}
+		const risky = await riskyPaths(root, base, vmTip);
+		const warning =
+			risky.length === 0
+				? []
+				: [
+						"",
+						"Look at these before you check them out, they can make your machine run something:",
+						...risky.slice(0, 20).map((file) => `  ${file}`),
+						...(risky.length > 20 ? [`  and ${risky.length - 20} more`] : []),
+					];
+		const list = range.map((commit) => `  ${commit.id.slice(0, 12)} ${commit.subject}`);
+		say(
+			ctx,
+			[`${commits(range.length)} in the VM:`, ...list, "", await diffStat(root, base, vmTip), ...warning].join("\n"),
+			risky.length > 0 ? "warning" : "info",
+		);
+		const target = deliveryBranch(branch);
+		for (;;) {
+			const choice = await ctx.ui.select(`Deliver ${commits(range.length)} to ${target}?`, [DELIVER, DIFF, CANCEL]);
+			if (choice === DELIVER) break;
+			if (choice !== DIFF) {
+				say(ctx, "Nothing was delivered.");
+				return;
+			}
+			await ctx.ui.editor("The full diff; changes made here are ignored", await fullDiff(root, base, vmTip));
+		}
+		const signing = await signingSetup(root);
+		if (
+			!signing.sign &&
+			!(await ctx.ui.confirm("Deliver unsigned?", "Your git config has no user.signingkey and commit.gpgsign is not set."))
+		) {
+			say(ctx, "Nothing was delivered.");
+			return;
+		}
+
+		const tip = await session.locked(root, async () => {
+			const made = await recreate(root, range, base, await readMap(root, vmId, base), signing);
+			await writeMap(root, vmId, base, made.map);
+			await setDeliveryBranch(root, branch, made.tip);
+			return made.tip;
+		});
+		say(ctx, `Delivered ${commits(range.length)} to ${target}, ${signing.sign ? "signed and verified" : "not signed"}.`);
+
+		if (!(await isAncestor(root, tip, `refs/heads/${branch}`))) {
+			const blocker = await fastForwardBlocker(root, branch, tip);
+			if (blocker) {
+				say(ctx, `${branch} was not fast-forwarded: ${blocker}. Merge ${target} when you are ready.`, "warning");
+				return;
+			}
+			const note = risky.length > 0 ? `It changes ${risky.length === 1 ? risky[0] : `${risky.length} files`} listed above.` : "";
+			if (!(await ctx.ui.confirm(`Fast-forward ${branch} to ${target}?`, note))) return;
+			await session.locked(root, () => fastForward(root, tip));
+		}
+		await session.locked(root, async () => {
+			try {
+				await adoptDelivered(link, binding, vmTip, tip);
+			} catch (error) {
+				say(
+					ctx,
+					`The VM's branch was not moved to the delivered commits, it may have new ones: run /boat deliver again. ${(error as Error).message}`,
+					"warning",
+				);
+				return;
+			}
+			await session.rebase(binding, tip);
+		});
+	});
+}

@@ -2,11 +2,20 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { type Binding, isApproved, isBinding, readRecord, storeApproval, withRepoLock, writeRecord } from "./binding.ts";
+import {
+	type Binding,
+	isApproved,
+	isBinding,
+	readRecord,
+	storeApproval,
+	type VmRecord,
+	withRepoLock,
+	writeRecord,
+} from "./binding.ts";
 import { BoatCli } from "./boat-cli.ts";
 import { type BoatConfig, DEFAULT_EXCLUDE, loadConfig, matchesGlob } from "./config.ts";
 import { VmLink } from "./link.ts";
-import { provision } from "./provision.ts";
+import { provision, reconnect } from "./provision.ts";
 import { committedFile, inspectRepo, type Repo, repoRoot } from "./repo.ts";
 import { ownFolder, planSkillUpload, type SkillUpload, uploadCode, uploadSkill } from "./upload.ts";
 
@@ -47,7 +56,7 @@ export class BoatSession {
 	readonly agentDir = getAgentDir();
 	readonly sessionId: string;
 	/** Run before the connection closes, while the VM is still reachable. */
-	readonly beforeClose: ((live: LiveVm) => Promise<void>)[] = [];
+	readonly beforeClose: ((live: LiveVm, signal: AbortSignal) => Promise<void>)[] = [];
 	readonly #pi: ExtensionAPI;
 	readonly #ctx: ExtensionContext;
 	readonly #connectOnly: boolean;
@@ -114,6 +123,54 @@ export class BoatSession {
 		return this.#exclude;
 	}
 
+	/** One change of the repository's VM or its commits at a time, across pi processes. */
+	locked<T>(repoPath: string, run: () => Promise<T>, signal = this.#abort.signal): Promise<T> {
+		return withRepoLock(this.agentDir, repoPath, signal, run);
+	}
+
+	/** What the host recorded about the VM of the repository pi runs in. */
+	async record(): Promise<{ repoPath: string; record: VmRecord | Binding | undefined }> {
+		const repoPath = await repoRoot(this.#ctx.cwd);
+		if (repoPath === undefined) throw new Error(`Not a git repository: ${this.#ctx.cwd}`);
+		return { repoPath, record: await readRecord(this.agentDir, repoPath) };
+	}
+
+	/**
+	 * Run something with the repository's VM, for a command of the user: the connected one, or, when preparation
+	 * failed, the recorded one, which is resumed if it is stopped.
+	 */
+	async withVm<T>(run: (vm: LiveVm) => Promise<T>): Promise<T> {
+		await this.#prepared;
+		const { repoPath, record } = await this.record();
+		if (!isBinding(record)) throw new Error(`No boat VM has been prepared for ${repoPath}`);
+		const live = this.live();
+		if (live?.binding.vmId === record.vmId) return run({ link: live.link, binding: record });
+		const { link, address } = await reconnect(
+			{
+				cli: this.cli,
+				agentDir: this.agentDir,
+				config: record,
+				signal: this.#abort.signal,
+				progress: (text) => this.#status(`boat: ${text}`),
+			},
+			record.vmId,
+		);
+		try {
+			const binding = { ...record, ...address };
+			await writeRecord(this.agentDir, binding);
+			return await run({ link, binding });
+		} finally {
+			await link.close();
+		}
+	}
+
+	/** Record the host commit the VM's branch now starts from. */
+	async rebase(binding: Binding, baseCommit: string): Promise<void> {
+		await writeRecord(this.agentDir, { ...binding, baseCommit });
+		const live = this.live();
+		if (live?.binding.vmId === binding.vmId) live.binding.baseCommit = baseCommit;
+	}
+
 	async status(): Promise<string> {
 		const state = this.#state;
 		if (state.kind === "preparing") return "pi-boat: preparing the VM";
@@ -136,8 +193,9 @@ export class BoatSession {
 		await this.#prepared;
 		const live = this.live();
 		if (live) {
+			const deadline = AbortSignal.timeout(BEFORE_CLOSE_TIMEOUT_MS);
 			const hooks = (async () => {
-				for (const hook of this.beforeClose) await hook(live);
+				for (const hook of this.beforeClose) await hook(live, deadline);
 			})();
 			await within(BEFORE_CLOSE_TIMEOUT_MS, hooks).catch((error: Error) => this.#say(`pi-boat: ${error.message}`, "warning"));
 			// Best effort: a later session collects what is left.
@@ -202,7 +260,7 @@ export class BoatSession {
 		const record = await readRecord(this.agentDir, repo.root);
 		const previous = isBinding(record) ? record : undefined;
 		if (previous && previous.branch !== repo.branch) {
-			throw new Error(`The VM holds the branch ${previous.branch}; switch back to it or remove the VM`);
+			throw new Error(`The VM holds the branch ${previous.branch}; switch back to it, or remove the VM with /boat rm`);
 		}
 		const { link, address } = await provision(
 			{

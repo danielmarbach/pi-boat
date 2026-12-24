@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import type { PiRpc } from "../fixture/pi-rpc.ts";
+import { World } from "../fixture/world.ts";
+
+const notifications = (pi: PiRpc) => pi.ui.filter((request) => request.method === "notify").map((request) => String(request.message));
+
+const bash = async (pi: PiRpc, command: string) => {
+	const [result] = await pi.run(["bash", { command }]);
+	assert.equal(result?.isError, false, result?.text);
+	return result?.text ?? "";
+};
+
+const work = (pi: PiRpc, name: string) => bash(pi, `echo ${name} > ${name}.txt && git add ${name}.txt && git commit -q -m 'add ${name}'`);
+
+/** `/boat deliver`, choosing to deliver; what it said. */
+async function deliver(pi: PiRpc, ...selections: string[]): Promise<string> {
+	const from = notifications(pi).length;
+	pi.selections.push(...selections, "Deliver");
+	await pi.prompt("/boat deliver");
+	return notifications(pi).slice(from).join("\n");
+}
+
+function start(world: World): PiRpc {
+	return world.pi(["--boat", "--boat-yes"]);
+}
+
+/** `git verify-commit` with the test's key as the only one trusted. */
+function verify(world: World, commit: string): void {
+	const signers = path.join(world.directory, "signers");
+	writeFileSync(signers, `someone ${world.signingKey}`);
+	world.git("-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${signers}`, "verify-commit", commit);
+}
+
+const head = (world: World) => world.git("rev-parse", "HEAD").trim();
+const vmHead = (world: World) => world.inVm("git rev-parse HEAD").trim();
+
+describe("delivery, with a branch name a shell would choke on", () => {
+	const branch = "it's/$(touch${IFS}pwned);x";
+	let world: World;
+	before(async () => {
+		world = await World.start({ signing: true, branch });
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("collects at shutdown, delivers signed and lets the VM go on with the delivery, twice in a row", async () => {
+		let pi = start(world);
+		await work(pi, "one");
+		// Nothing of the VM's repository may run on this machine.
+		const marker = path.join(world.directory, "host-hook-ran");
+		await bash(
+			pi,
+			`printf '#!/bin/sh\\ntouch ${marker}\\n' > .git/hooks/post-merge && cp .git/hooks/post-merge .git/hooks/post-checkout && chmod +x .git/hooks/post-* && git config core.fsmonitor 'touch ${marker} #' && git tag -a -m t evil && echo uncommitted >> sentinel.txt && echo new > untracked.txt`,
+		);
+		const first = vmHead(world);
+		await pi.close();
+		assert.equal(world.git("rev-parse", "refs/boat/bx_test0001/tip").trim(), first);
+		assert.match(notifications(pi).join("\n"), /1 commit of the VM not delivered yet: \/boat deliver/);
+		const base = head(world);
+
+		pi = start(world);
+		await bash(pi, "true");
+		await pi.prompt("/boat status");
+		assert.match(notifications(pi).at(-1) ?? "", /VM bx_test0001: ready[\s\S]*1 commit of the VM not delivered yet/);
+		const said = await deliver(pi, "Show the full diff");
+		assert.match(said, /1 commit in the VM:\n {2}[0-9a-f]{12} add one\n\n one\.txt \| 1 \+/);
+		assert.match(said, /Delivered 1 commit to boat\/.*, signed and verified\./);
+		const diff = pi.ui.find((request) => request.method === "editor");
+		assert.match(String(diff?.prefill), /\+one/);
+		const delivered = head(world);
+		assert.notEqual(delivered, first);
+		assert.equal(world.git("rev-parse", `${delivered}^`).trim(), base);
+		assert.equal(world.git("rev-parse", `refs/heads/boat/${branch}`).trim(), delivered);
+		verify(world, delivered);
+		assert.equal(world.git("log", "-1", "--format=%an <%ae>|%s"), "Host User <host@example.invalid>|add one\n");
+		assert.equal(world.read("one.txt"), "one\n");
+		assert.equal(world.read("sentinel.txt"), "host\n");
+		assert.equal(vmHead(world), delivered);
+		assert.equal(world.inVm("git status --porcelain"), " M sentinel.txt\n?? untracked.txt\n");
+
+		await work(pi, "two");
+		assert.match(await deliver(pi), /Delivered 1 commit to/);
+		assert.equal(vmHead(world), head(world));
+		assert.equal(world.git("rev-parse", "HEAD^").trim(), delivered);
+		verify(world, head(world));
+		assert.equal(world.inVm("cat sentinel.txt untracked.txt"), "host\nuncommitted\nnew\n");
+		assert.equal(world.git("tag"), "");
+		await pi.close();
+		assert.equal(existsSync(marker), false);
+		for (const folder of [world.repo, world.directory]) assert.equal(existsSync(path.join(folder, "pwned")), false);
+	});
+});
+
+describe("delivery without the fast-forward", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start({ signing: true });
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("keeps the VM as it is, reuses the commits, and catches up once the user's branch has them", async () => {
+		let pi = start(world);
+		await work(pi, "one");
+		const inVm = vmHead(world);
+		const base = head(world);
+		pi.confirm = false;
+		await deliver(pi);
+		const delivered = world.git("rev-parse", "boat/main").trim();
+		assert.equal(head(world), base);
+		assert.equal(vmHead(world), inVm);
+		await deliver(pi);
+		assert.equal(world.git("rev-parse", "boat/main").trim(), delivered);
+		await pi.close();
+
+		// The user takes the delivery and commits more: the next session moves the VM on to both.
+		world.git("merge", "-q", "--ff-only", "boat/main");
+		world.commit({ "host.txt": "later\n" });
+		world.inVm("echo kept > uncommitted.txt");
+		pi = start(world);
+		assert.equal(await bash(pi, "git rev-parse HEAD"), `${head(world)}\n`);
+		assert.equal(world.inVm("cat one.txt host.txt uncommitted.txt"), "one\nlater\nkept\n");
+		assert.equal(world.inVm("git status --porcelain"), "?? uncommitted.txt\n");
+		await pi.close();
+	});
+
+	test("on a branch that moved on, says how to go on, and /boat deliver works although preparation failed", async () => {
+		let pi = start(world);
+		await work(pi, "two");
+		const inVm = vmHead(world);
+		await pi.close();
+		world.commit({ "other.txt": "host went on\n" });
+		const before = head(world);
+
+		pi = start(world);
+		const [blocked] = await pi.run(["bash", { command: "echo ran" }]);
+		assert.equal(blocked?.isError, true);
+		assert.match(blocked?.text ?? "", /can't be fast-forwarded.*\/boat deliver brings the VM's commits to boat\/main/s);
+		const said = await deliver(pi);
+		assert.match(said, /main was not fast-forwarded: main has commits that the VM does not have\. Merge boat\/main/);
+		assert.equal(head(world), before);
+		assert.equal(vmHead(world), inVm);
+		verify(world, world.git("rev-parse", "boat/main").trim());
+
+		world.git("merge", "-q", "--no-edit", "boat/main");
+		await pi.prompt("/boat retry");
+		assert.equal(await bash(pi, "git rev-parse HEAD"), `${head(world)}\n`);
+		await pi.close();
+	});
+
+	test("a delivery that is cancelled changes nothing", async () => {
+		const pi = start(world);
+		await work(pi, "three");
+		const before = world.git("for-each-ref", "refs/heads");
+		pi.selections.push("Cancel");
+		await pi.prompt("/boat deliver");
+		assert.match(notifications(pi).at(-1) ?? "", /Nothing was delivered/);
+		assert.equal(world.git("for-each-ref", "refs/heads"), before);
+		await pi.close();
+	});
+});

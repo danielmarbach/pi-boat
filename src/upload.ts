@@ -3,8 +3,10 @@ import { constants } from "node:fs";
 import { mkdtemp, open, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { deliveredAs } from "./deliver.ts";
 import { type VmLink, VmScriptError } from "./link.ts";
 import { createBundle, isAncestor, isInside, OBJECT_ID, type Repo } from "./repo.ts";
+import { adoptDelivered } from "./vm-commits.ts";
 
 /** Make `$1` a folder the VM user owns; host paths such as /Users need root. */
 const OWN_FOLDER = `set -e
@@ -43,10 +45,17 @@ export async function ownFolder(link: VmLink, folder: string, signal?: AbortSign
  */
 export async function uploadCode(link: VmLink, repo: Repo, uploaded: string | undefined, signal: AbortSignal): Promise<void> {
 	await ownFolder(link, repo.root, signal);
-	const tip = (await link.script(BRANCH_TIP, [repo.root, repo.branch], signal)).trim();
+	let tip = (await link.script(BRANCH_TIP, [repo.root, repo.branch], signal)).trim();
 	if (tip !== "none") {
 		if (!OBJECT_ID.test(tip)) {
 			throw new Error(`The VM's checkout of ${repo.root} has no branch ${repo.branch}; it can't be updated`);
+		}
+		// The VM's commits were delivered and the user's branch has them: the VM's branch moves on to the delivery.
+		const delivered = await deliveredAs(repo.root, link.vmId, tip);
+		if (delivered !== undefined && (await isAncestor(repo.root, delivered, repo.head))) {
+			await adoptDelivered(link, { repoPath: repo.root, vmId: link.vmId, branch: repo.branch }, tip, delivered, signal);
+			tip = delivered;
+			uploaded = undefined;
 		}
 		// The host has nothing the VM lacks: it did not move, or the VM is ahead of it.
 		if (tip === repo.head || uploaded === repo.head || (await isAncestor(repo.root, repo.head, tip))) return;
@@ -75,7 +84,8 @@ export async function uploadCode(link: VmLink, repo: Repo, uploaded: string | un
 const diverged = (repo: Repo) =>
 	new Error(
 		`The branch ${repo.branch} in the VM can't be fast-forwarded to yours: both have new commits, or yours was rewritten. ` +
-			"Get the VM's commits or remove the VM before going on; nothing was uploaded.",
+			`Nothing was uploaded. /boat deliver brings the VM's commits to boat/${repo.branch}: merge that into ` +
+			`${repo.branch} and run /boat retry. Or remove the VM with /boat rm.`,
 	);
 
 export interface SkillRef {
