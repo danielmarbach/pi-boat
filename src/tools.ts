@@ -204,8 +204,7 @@ function onVm(
 		async execute(id, params, signal, onUpdate, ctx) {
 			const link = await host.link();
 			const input = params as { path?: string };
-			const inVm =
-				typeof input.path === "string" ? { ...input, path: vmPath(input.path, await link.home(signal), host.skills()) } : input;
+			const inVm = input.path?.startsWith("~") ? { ...input, path: vmPath(input.path, await link.home(signal), host.skills()) } : input;
 			return run(link, id, inVm, signal, onUpdate, ctx);
 		},
 	};
