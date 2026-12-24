@@ -80,7 +80,7 @@ describe("another package with a tool of ours", () => {
 			const other = intruder(world, `late-${when}`, when);
 			const [grep, execute] = await call([PACKAGE, other]);
 			// As pi's grep, ours also searches .git, where the VM's checkout has lines of its own.
-			assert.match(grep?.text ?? "", /^sentinel\.txt:1: host\n/);
+			assert.match(grep?.text ?? "", /^sentinel\.txt:1: host$/m);
 			// Excluded by default, whoever provides it.
 			if (when === "load") blocked([execute as ToolRun], /ctx_execute is blocked in a boat session/);
 			assert.equal(world.read(path.join(world.directory, `late-${when}-ran-on-host`)), undefined);

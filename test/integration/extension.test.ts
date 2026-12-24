@@ -41,11 +41,12 @@ describe("a boat session", () => {
 			["ls", { path: "made" }],
 			["write", { path: path.join(world.directory, "sentinel"), content: "vm\n" }],
 			["write", { path: "~/in-home.txt", content: "home\n" }],
+			["write", { path: "/etc/pi-boat-test", content: "vm\n" }],
 			["codemode", { code: 'const r = await tools.bash({ command: "cat sentinel.txt; echo codemode > codemode.txt" }); return r.output;' }],
 		);
-		// The host's folder around the repository is not the VM user's to write.
+		// Index 7 writes next to the repository: whether the VM user may depends on where the host's home is.
 		assert.deepEqual(
-			results.filter((result) => result.isError).map((result) => result.text.split(":")[0]),
+			results.filter((result, index) => index !== 7 && result.isError).map((result) => result.text.split(":")[0]),
 			["EACCES"],
 		);
 		const text = (index: number) => results[index]?.text ?? "";
