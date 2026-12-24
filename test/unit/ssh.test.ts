@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { sshArguments } from "@earendil-works/pi-env";
-import { ensureKeyPair, parseEndpoint, piEnvTarget, writeKnownHosts } from "../../src/ssh.ts";
+import { BoatCli, BoatGoneError } from "../../src/boat-cli.ts";
+import { authorizeKey, ensureKeyPair, parseEndpoint, piEnvTarget, writeKnownHosts } from "../../src/ssh.ts";
 
 describe("key and known-hosts files", () => {
 	let directory: string;
@@ -72,4 +73,36 @@ test("the pi-env target trusts only our key and pin, and forwards nothing", () =
 	]) {
 		assert.ok(args.includes(expected), expected);
 	}
+});
+
+describe("authorizing the key", () => {
+	let directory: string;
+	beforeEach(async () => {
+		directory = await mkdtemp(path.join(tmpdir(), "pi-boat-test-"));
+	});
+	afterEach(async () => {
+		await rm(directory, { recursive: true, force: true });
+	});
+
+	test("retries while boat exec still fails after ready, but not when boat is sure", async () => {
+		const command = path.join(directory, "boat");
+		const counter = path.join(directory, "calls");
+		const reply = JSON.stringify({ exitCode: 0, stdout: "boot-1\nssh-ed25519 AAAA\n", stderr: "" });
+		await writeFile(
+			command,
+			`#!/bin/sh\necho x >> '${counter}'\n[ "$(wc -l < '${counter}')" -ge 3 ] && { printf '%s' '${reply}'; exit 0; }\necho '{"event":"error","error":"not reachable yet","status":503}'\nexit 1\n`,
+			{ mode: 0o755 },
+		);
+		const cli = new BoatCli({ command });
+		await assert.rejects(authorizeKey(cli, "bx_1", "ssh-ed25519 AAAA"), /not reachable yet/);
+		assert.deepEqual(await authorizeKey(cli, "bx_1", "ssh-ed25519 AAAA", { retryForMs: 10_000, retryDelayMs: 10 }), {
+			bootId: "boot-1",
+			hostKey: "ssh-ed25519 AAAA",
+		});
+
+		await writeFile(command, `#!/bin/sh\necho x >> '${counter}'\necho '{"code":"not_found","status":404,"error":"gone"}'\nexit 1\n`);
+		const before = (await readFile(counter, "utf8")).length;
+		await assert.rejects(authorizeKey(cli, "bx_1", "ssh-ed25519 AAAA", { retryForMs: 10_000, retryDelayMs: 10 }), BoatGoneError);
+		assert.equal((await readFile(counter, "utf8")).length, before + 2);
+	});
 });

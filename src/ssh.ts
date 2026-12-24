@@ -2,8 +2,9 @@ import { execFile } from "node:child_process";
 import { link, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import type { SshConnectOptions } from "@earendil-works/pi-env";
-import { type BoatCli, BoatError, type CallOptions } from "./boat-cli.ts";
+import { type BoatCli, BoatError, BoatGoneError, BoatUnauthorizedError, type CallOptions, type ExecResult } from "./boat-cli.ts";
 
 const run = promisify(execFile);
 
@@ -112,9 +113,22 @@ export async function authorizeKey(
 	cli: BoatCli,
 	id: string,
 	publicKey: string,
-	call: CallOptions = {},
+	call: CallOptions & { retryForMs?: number; retryDelayMs?: number } = {},
 ): Promise<{ hostKey: string; bootId: string }> {
-	const result = await cli.exec(id, ["sh", "-c", AUTHORIZE_SCRIPT, "sh", publicKey], call);
+	const { retryForMs = 0, retryDelayMs = 2000 } = call;
+	const deadline = Date.now() + retryForMs;
+	let result: ExecResult;
+	for (;;) {
+		try {
+			result = await cli.exec(id, ["sh", "-c", AUTHORIZE_SCRIPT, "sh", publicKey], call);
+			break;
+		} catch (error) {
+			// Right after `ready`, `boat exec` can fail for some seconds.
+			const definite = error instanceof BoatUnauthorizedError || error instanceof BoatGoneError;
+			if (definite || !(error instanceof BoatError) || Date.now() >= deadline) throw error;
+			await delay(retryDelayMs, undefined, { signal: call.signal });
+		}
+	}
 	const [bootId, hostKey] = result.stdout.trim().split("\n");
 	if (result.exitCode !== 0 || !bootId || !hostKey) {
 		throw new BoatError(`Cannot authorize the SSH key: ${result.stderr.trim()}`, { sandboxId: id });

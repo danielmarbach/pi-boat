@@ -113,9 +113,9 @@ export class BoatCli {
 	}
 
 	/** Create a VM; `onId` is called as soon as it exists, so that it is never lost, even if creation then fails. */
-	async create(options: NewSandbox, onId: (id: string) => void, call: CallOptions = {}): Promise<Sandbox> {
+	async create(options: NewSandbox, onId: (id: string) => void, call: CallOptions = {}): Promise<string> {
 		let id: string | undefined;
-		let ready: Json | undefined;
+		let ready = false;
 		await this.#call(
 			[
 				"new",
@@ -136,12 +136,12 @@ export class BoatCli {
 					id = event.id;
 					onId(id);
 				}
-				if (event.event === "ready") ready = event;
+				if (event.event === "ready") ready = true;
 			},
 			() => id,
 		);
-		if (!ready) throw new BoatError("boat new ended before the VM was ready", { sandboxId: id });
-		return sandbox(ready);
+		if (!ready || id === undefined) throw new BoatError("boat new ended before the VM was ready", { sandboxId: id });
+		return id;
 	}
 
 	async info(id: string, call: CallOptions = {}): Promise<Sandbox> {
@@ -150,7 +150,7 @@ export class BoatCli {
 	}
 
 	async resume(id: string, call: CallOptions = {}): Promise<void> {
-		await this.#object(["resume", checked(id), "--json"], id, call);
+		await this.#object(["resume", checked(id), "--no-env", "--json"], id, call);
 	}
 
 	/** Set the time until auto-stop, counted from now. */
@@ -200,7 +200,7 @@ export class BoatCli {
 				return;
 			}
 			if (typeof value !== "object" || value === null) return;
-			if ((value as Json).event === "error") failure = value as Json;
+			if (isFailure(value as Json)) failure = value as Json;
 			else onJson(value as Json);
 		});
 		const name = `boat ${args[0]}`;
@@ -222,6 +222,11 @@ export class BoatCli {
 			throw new BoatError(`${name} failed with exit code ${code}: ${stderr.trim()}`, { sandboxId: sandboxId() });
 		}
 	}
+}
+
+// Some failures, such as "not found", come without `event: "error"`.
+function isFailure(value: Json): boolean {
+	return value.event === "error" || (typeof value.error === "string" && (value.code !== undefined || value.status !== undefined));
 }
 
 function checked(id: string): string {

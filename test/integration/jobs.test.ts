@@ -303,7 +303,7 @@ describe("jobs in a VM", () => {
 		await job.until(() => job.output().includes("up"));
 		vm.container.stop();
 		vm.boat.update((state) => {
-			(state.sandboxes[vm.id] as { state: string }).state = "archived";
+			(state.sandboxes[vm.id] as { state: string }).state = "stopped";
 		});
 		await assert.rejects(job.result, (error) => error instanceof VmUnavailableError && error.problem.kind === "stopped");
 

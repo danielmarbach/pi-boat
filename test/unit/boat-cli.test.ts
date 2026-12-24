@@ -35,11 +35,12 @@ describe("BoatCli against the fake boat", () => {
 
 	test("creates a private VM from JSON Lines and reports its id as soon as it exists", async () => {
 		const ids: string[] = [];
-		const vm = await cli.create(options, (id) => ids.push(id));
+		assert.equal(await cli.create(options, (id) => ids.push(id)), "bx_new00001");
 		assert.deepEqual(ids, ["bx_new00001"]);
+		const vm = await cli.info("bx_new00001");
+		assert.equal(vm.state, "ready");
 		assert.equal(vm.sshEndpoint, "192.0.2.1:19052");
 		assert.equal(vm.monitoring, false);
-		assert.equal(vm.org, undefined);
 		assert.deepEqual(fake.calls()[0], [
 			"new", "--type", "default", "--ttl", "7200", "--personal", "--no-env", "--no-monitoring",
 			"--name", options.name, "--json",
@@ -78,11 +79,12 @@ describe("BoatCli against the fake boat", () => {
 	test("resumes, extends, deletes and sees the new address after a resume", async () => {
 		await cli.create(options, () => {});
 		fake.update((state) => {
-			(state.sandboxes.bx_new00001 as { state: string }).state = "archived";
+			(state.sandboxes.bx_new00001 as { state: string }).state = "stopped";
 		});
-		assert.equal((await cli.info("bx_new00001")).state, "archived");
+		assert.equal((await cli.info("bx_new00001")).state, "stopped");
 		await assert.rejects(cli.exec("bx_new00001", ["true", "x"]), BoatStoppedError);
 		await cli.resume("bx_new00001");
+		assert.deepEqual(fake.calls().at(-1), ["resume", "bx_new00001", "--no-env", "--json"]);
 		assert.equal((await cli.info("bx_new00001")).sshEndpoint, "192.0.2.2:19060");
 		await cli.extend("bx_new00001", 600);
 		assert.equal(fake.state().sandboxes.bx_new00001?.ttlSeconds, 600);
@@ -96,7 +98,7 @@ describe("BoatCli against the fake boat", () => {
 		const problem = () => vmProblem(cli, "bx_new00001");
 		assert.equal(await problem(), undefined);
 		fake.update((state) => {
-			(state.sandboxes.bx_new00001 as { state: string }).state = "archived";
+			(state.sandboxes.bx_new00001 as { state: string }).state = "stopped";
 		});
 		assert.equal((await problem())?.kind, "stopped");
 		fake.update((state) => {
@@ -126,6 +128,18 @@ describe("BoatCli against the fake boat", () => {
 		await assert.rejects(new BoatCli({ command: broken }).info("bx_1"), /exit code 2: no such flag/);
 		await assert.rejects(new BoatCli({ command: path.join(directory, "none") }).info("bx_1"), /could not be run/);
 	});
+});
+
+test("reads a failure that comes without an event", async () => {
+	const directory = await mkdtemp(path.join(tmpdir(), "pi-boat-test-"));
+	const command = path.join(directory, "boat");
+	await writeFile(
+		command,
+		`#!/bin/sh\necho '{"code":"not_found","status":404,"error":"not found (404). check the sandbox ID"}'\nexit 1\n`,
+		{ mode: 0o755 },
+	);
+	await assert.rejects(new BoatCli({ command }).info("bx_1"), BoatGoneError);
+	await rm(directory, { recursive: true, force: true });
 });
 
 test("classifies the documented error codes", () => {

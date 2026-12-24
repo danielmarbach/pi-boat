@@ -5,7 +5,7 @@ import path from "node:path";
 
 export interface FakeSandbox {
 	id: string;
-	/** boat's API names; `archived` is a stopped sandbox. */
+	/** `ready` and `idle` are usable, `stopped` is not. */
 	state: string;
 	/** "host:port" for each boot, so that a resume moves the sandbox to another port. */
 	endpoints: string[];
@@ -14,6 +14,9 @@ export interface FakeSandbox {
 	type?: string;
 	name?: string;
 	ttlSeconds?: number;
+	/** How many `exec` calls fail after the next resume, as on a VM that only just reported ready. */
+	execFailuresAfterResume?: number;
+	execFailures?: number;
 }
 
 export interface FakeState {
@@ -23,6 +26,8 @@ export interface FakeState {
 	/** Errors by command name; `new` can also fail after the sandbox exists. */
 	fail: Record<string, { code?: string; status?: number; error: string; afterCreate?: boolean }>;
 	unauthorized: boolean;
+	/** Keep the container of a deleted sandbox, so that a test can look at its disk. */
+	keepContainers?: boolean;
 }
 
 export function writeState(directory: string, state: FakeState): void {
@@ -51,7 +56,7 @@ function main(directory: string, argv: string[]): number {
 	appendFileSync(path.join(directory, "calls.jsonl"), `${JSON.stringify(argv)}\n`);
 	const [command = "", ...rest] = argv;
 	const state = readState(directory);
-	if (state.unauthorized) throw new Refused("invalid or missing API key", "unauthorized", 401);
+	if (state.unauthorized) throw new Refused("not signed in, or your session expired. run `boat login`", "unauthorized", 401);
 	const failure = state.fail[command];
 	if (failure && !failure.afterCreate) throw new Refused(failure.error, failure.code, failure.status);
 
@@ -79,49 +84,74 @@ function main(directory: string, argv: string[]): number {
 		emit({ event: "state", id: sandbox.id, state: "starting" });
 		if (failure) throw new Refused(failure.error, failure.code, failure.status);
 		emit({ event: "state", id: sandbox.id, state: "cloning" });
-		emit({ event: "ready", ...view(sandbox) });
+		emit({ event: "ready", id: sandbox.id, ttlSeconds: sandbox.ttlSeconds });
 		return 0;
 	}
 
 	const sandbox = find(rest[0]);
 	switch (command) {
 		case "info":
-			process.stdout.write(`${JSON.stringify({ sandbox: view(sandbox) })}\n`);
+			emit({ sandbox: view(sandbox) });
 			return 0;
 		case "resume":
-			if (sandbox.state === "archived") {
+			// The real CLI would add the account's environment to the VM without it.
+			if (!rest.includes("--no-env")) throw new Refused("fake boat: resume needs --no-env");
+			if (sandbox.state === "stopped") {
 				sandbox.state = "ready";
 				sandbox.boots++;
+				sandbox.execFailures = sandbox.execFailuresAfterResume ?? 0;
 				if (sandbox.container) resumeContainer(sandbox.container);
 				writeState(directory, state);
 			}
-			emit(view(sandbox));
+			emit({ event: "state", id: sandbox.id, state: "starting" });
+			emit({ event: "ready", id: sandbox.id, archiveAfter: archiveAfter(sandbox) });
 			return 0;
 		case "extend":
 			sandbox.ttlSeconds = Number(flag("--ttl"));
 			writeState(directory, state);
-			emit(view(sandbox));
+			emit({ id: sandbox.id, archiveAfter: archiveAfter(sandbox) });
 			return 0;
 		case "delete":
-			if (sandbox.container) spawnSync("docker", ["rm", "-f", sandbox.container], { stdio: "ignore" });
+			if (sandbox.container && !state.keepContainers) {
+				spawnSync("docker", ["rm", "-f", sandbox.container], { stdio: "ignore" });
+			}
 			delete state.sandboxes[sandbox.id];
 			writeState(directory, state);
-			emit({ id: sandbox.id, operation: { status: "pending" } });
+			emit({ operation: { stage: "removing", status: "pending", targetId: sandbox.id } });
 			return 0;
 		case "exec": {
-			if (sandbox.state !== "ready") throw new Refused("the machine is not running", "machine_not_running", 409);
+			if (sandbox.state !== "ready" && sandbox.state !== "idle") {
+				throw new Refused("the machine is not running", "machine_not_running", 409);
+			}
+			if (sandbox.execFailures) {
+				sandbox.execFailures--;
+				writeState(directory, state);
+				throw new Refused("the machine is not reachable yet", "machine_unreachable", 503);
+			}
 			const command = rest.slice(rest.indexOf("--") + 1);
 			if (command.length < 2 || !sandbox.container) throw new Refused("fake boat runs argv in a container only");
 			const result = spawnSync("docker", ["exec", "-u", "user", "-w", "/home/user", sandbox.container, ...command], {
 				encoding: "utf8",
 			});
-			emit({ exitCode: result.status, stdout: result.stdout, stderr: result.stderr, timedOut: false });
+			emit({
+				cwd: ".",
+				exitCode: result.status,
+				stderr: result.stderr,
+				stderrTruncated: false,
+				stdout: result.stdout,
+				stdoutTruncated: false,
+				success: result.status === 0,
+				timedOut: false,
+				signal: null,
+			});
 			return result.status ?? 1;
 		}
 		default:
 			throw new Refused(`unknown command ${command}`);
 	}
 }
+
+const archiveAfter = (sandbox: FakeSandbox) => new Date(Date.now() + (sandbox.ttlSeconds ?? 7200) * 1000).toISOString();
 
 /** A resumed sandbox runs on a new machine: it has a new host key. */
 function resumeContainer(container: string): void {
@@ -140,13 +170,13 @@ function view(sandbox: FakeSandbox) {
 		state: sandbox.state,
 		ip: "203.0.113.7",
 		sshEndpoint: endpoint === "" ? null : endpoint,
-		lastReboot: null,
-		org: null,
-		visibility: null,
 		monitoring: false,
+		noEnv: null,
+		network: {},
 		type: sandbox.type,
 		name: sandbox.name,
 		ttlSeconds: sandbox.ttlSeconds,
+		archiveAfter: archiveAfter(sandbox),
 	};
 }
 
@@ -155,7 +185,9 @@ if (process.argv[2] === "--fake-boat") {
 		process.exitCode = main(process.argv[3] as string, process.argv.slice(4));
 	} catch (error) {
 		if (!(error instanceof Refused)) throw error;
-		emit({ event: "error", error: error.message, code: error.code, status: error.status });
+		// The real CLI reports "not found" without an `event`.
+		const event = error.status === 404 ? {} : { event: "error" };
+		emit({ ...event, error: error.message, code: error.code, status: error.status });
 		process.exitCode = 1;
 	}
 }
