@@ -281,6 +281,8 @@ Goes to boat:
 - the folders of the skills you selected
 - the setup script, and everything commands read, write and download in the VM
 - the VM's name, which contains the folder name of the repository
+- the absolute paths of your checkout and of the selected skills, which the VM uses too; they usually contain your user
+  name
 
 It stays on the VM's disk and in boat's snapshots until you delete the VM.
 
@@ -378,7 +380,7 @@ It forgets the VM only after boat confirms it is gone. Commits you didn't delive
 | `boat new: ...` | boat refused to create a VM, for instance because of a limit of your plan. `boat limits` |
 | `boat ... could not be run` | Install the `boat` CLI and put it on your `PATH` |
 | `VM bx_... is stopped. Run /boat retry.` | `/boat retry` resumes it |
-| `boat does not know the VM ... of this repository` | It was deleted, or boat is signed in to another account. In the second case, switch back before the new VM is used. Commits you didn't deliver stay in the ref it names |
+| `boat does not know the VM ... of this repository` | It was deleted, or boat is signed in to another account. In the second case the old VM still exists there: delete it with `boat delete <id>` from that account. Commits you didn't deliver stay in the ref the message names |
 | `Nothing is uploaded to VM ...` | boat reports monitoring on, or a VM others in your organization can use. `/boat rm`, then check your boat settings |
 | `The job is lost: ... It was not started again.` | The VM restarted or the command's supervisor died. Check what the command did before you run it again |
 | `Cancellation is unconfirmed, the command may still be running` | Check in the VM with `ps`, or stop the VM |

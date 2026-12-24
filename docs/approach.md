@@ -23,13 +23,14 @@ on it.
 
 ## An extension that fails closed
 
-**Decision:** `pi --boat` turns it on. Without the flag, the installed extension changes nothing.
+**Decision:** `pi --boat` turns it on, as does `--boat-yes`. Without either, the installed extension changes nothing.
 
 Every way of falling back to local tools has to end in an error:
 
 | Situation | Result |
 |---|---|
-| The extension is missing or broken at startup | pi doesn't know `--boat` and exits |
+| The extension is not installed, or its entry file is broken at startup | pi doesn't know `--boat` and exits |
+| The rest of the extension is broken at startup | The entry file blocks the tools |
 | The VM can't be prepared | The tools are blocked |
 | Another package provides a tool of the same name | The call is blocked, and the message names the package |
 | `/reload` after a broken update | The tools are blocked. A small entry file sets up the block before it loads anything else |
