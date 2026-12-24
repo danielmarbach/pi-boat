@@ -1,0 +1,277 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+
+/** A program to run in the VM, without a shell. */
+export interface VmProcess {
+	argv: readonly string[];
+	stdin?: Uint8Array;
+	onStdout: (bytes: Uint8Array) => void;
+	onStderr: (bytes: Uint8Array) => void;
+	/** Stops the program in the VM and rejects the run. */
+	signal: AbortSignal;
+}
+
+export interface VmProblem {
+	kind: "stopped" | "gone" | "unauthorized";
+	message: string;
+}
+
+/** What the job client needs from a VM. */
+export interface JobVm {
+	/** Resolves with the exit code; rejects with `VmConnectionError` when the connection fails. */
+	run(process: VmProcess): Promise<number>;
+	/** Why the VM can't be used at all, when that is certain. */
+	problem(signal: AbortSignal): Promise<VmProblem | undefined>;
+	/** The VM's boot id as last seen; jobs sent for another boot are lost, not started. */
+	bootId(): string | undefined;
+}
+
+export class VmConnectionError extends Error {
+	override name = "VmConnectionError";
+}
+
+export class VmUnavailableError extends Error {
+	override name = "VmUnavailableError";
+	readonly problem: VmProblem;
+	constructor(problem: VmProblem) {
+		super(problem.message);
+		this.problem = problem;
+	}
+}
+
+export class JobLostError extends Error {
+	override name = "JobLostError";
+}
+
+export class CancelUnconfirmedError extends Error {
+	override name = "CancelUnconfirmedError";
+}
+
+export interface JobRequest {
+	command: readonly string[];
+	cwd: string;
+	timeoutSeconds?: number;
+	/** Raw output, each byte exactly once and in order: one streaming decoder is valid across reconnects. */
+	onData: (bytes: Buffer) => void;
+	/** "reconnecting …" while the VM can't be reached, `undefined` once it answers again. */
+	onStatus?: (status: string | undefined) => void;
+	signal?: AbortSignal;
+}
+
+export interface JobResult {
+	jobId: string;
+	reason: "exit" | "timeout" | "cancelled";
+	/** `null` unless the command exited by itself. */
+	exitCode: number | null;
+	/** The log reached its cap. */
+	truncated: boolean;
+	/** The log file in the VM; absent when the job was cancelled before it was sent. */
+	logPath: string | undefined;
+}
+
+export interface JobClientOptions {
+	logCapBytes?: number;
+	/** How long a cancellation may take before it is reported as unconfirmed. */
+	cancelTimeoutMs?: number;
+	retryDelayMs?: (attempt: number) => number;
+}
+
+const LOG_CAP_BYTES = 50 * 1024 * 1024;
+const LOG_MAX_AGE_SECONDS = 24 * 60 * 60;
+const NOT_INSTALLED = 97;
+
+const SUPERVISOR = readFileSync(new URL("../vm/job.py", import.meta.url));
+const SUPERVISOR_HASH = createHash("sha256").update(SUPERVISOR).digest("hex");
+
+const RUN_SCRIPT = `f="$HOME/.pi-boat/job-$1.py"; [ -f "$f" ] || exit ${NOT_INSTALLED}; shift; exec python3 "$f" "$@"`;
+
+// The hash check keeps a transfer cut off by a lost connection from being installed.
+const INSTALL_SCRIPT = `import hashlib, os, sys
+data = sys.stdin.buffer.read()
+if hashlib.sha256(data).hexdigest() != sys.argv[1]:
+    sys.exit("incomplete supervisor upload")
+directory = os.path.join(os.path.expanduser("~"), ".pi-boat")
+os.makedirs(directory, mode=0o700, exist_ok=True)
+path = os.path.join(directory, "job-%s.py" % sys.argv[1])
+temporary = "%s.%d" % (path, os.getpid())
+with open(temporary, "wb") as file:
+    file.write(data)
+os.replace(temporary, path)
+`;
+
+type Control =
+	| { boat: "started"; boot: string; log: string }
+	| {
+			boat: "end";
+			reason: "exit" | "timeout" | "killed";
+			exitCode: number | null;
+			length: number;
+			truncated: boolean;
+			survivors: boolean;
+	  }
+	| { boat: "lost"; why: string };
+
+export class JobClient {
+	readonly #vm: JobVm;
+	readonly #options: Required<JobClientOptions>;
+	/** Finished jobs whose output arrived completely; the VM keeps a log until it learns that. */
+	readonly #unacknowledged = new Set<string>();
+
+	constructor(vm: JobVm, options: JobClientOptions = {}) {
+		this.#vm = vm;
+		this.#options = {
+			logCapBytes: LOG_CAP_BYTES,
+			cancelTimeoutMs: 15_000,
+			retryDelayMs: (attempt) => Math.min(500 * 2 ** attempt, 10_000),
+			...options,
+		};
+	}
+
+	async run(request: JobRequest): Promise<JobResult> {
+		const jobId = randomBytes(12).toString("hex");
+		const signal = request.signal ?? new AbortController().signal;
+		const bootId = this.#vm.bootId();
+		let offset = 0;
+		let logPath: string | undefined;
+		let attempt = 0;
+		let reconnecting = false;
+		let cancel: AbortSignal | undefined;
+
+		if (signal.aborted) return { jobId, reason: "cancelled", exitCode: null, truncated: false, logPath };
+
+		const connected = () => {
+			if (!reconnecting) return;
+			reconnecting = false;
+			attempt = 0;
+			request.onStatus?.(undefined);
+		};
+
+		for (;;) {
+			if (signal.aborted) cancel ??= AbortSignal.timeout(this.#options.cancelTimeoutMs);
+			const action = cancel ? "kill" : logPath === undefined ? "start" : "follow";
+			const acknowledged = action === "start" ? [...this.#unacknowledged] : [];
+			const args = [action, jobId, "--offset", String(offset)];
+			if (bootId !== undefined) args.push("--boot", bootId);
+			if (action === "start") {
+				args.push("--cap", String(this.#options.logCapBytes), "--cwd", request.cwd);
+				if (request.timeoutSeconds !== undefined && request.timeoutSeconds > 0) args.push("--timeout", String(request.timeoutSeconds));
+				if (acknowledged.length > 0) args.push("--ack", acknowledged.join(","));
+				args.push("--", ...request.command);
+			}
+
+			let end: Extract<Control, { boat: "end" }> | undefined;
+			let lost: string | undefined;
+			try {
+				await this.#supervisor(
+					args,
+					cancel ?? signal,
+					(bytes) => {
+						connected();
+						offset += bytes.length;
+						request.onData(Buffer.from(bytes));
+					},
+					(message) => {
+						connected();
+						if (message.boat === "started") {
+							logPath = message.log;
+							for (const id of acknowledged) this.#unacknowledged.delete(id);
+						} else if (message.boat === "end") end = message;
+						else lost = message.why;
+					},
+				);
+			} catch (error) {
+				if (!cancel && signal.aborted) continue;
+				if (!(error instanceof VmConnectionError) && !cancel?.aborted) throw error;
+				const problem = await this.#problem(cancel ?? signal);
+				if (cancel && (problem || cancel.aborted)) throw unconfirmed(problem?.message ?? "the VM can't be reached");
+				if (!cancel && problem) throw new VmUnavailableError(problem);
+				reconnecting = true;
+				request.onStatus?.(`reconnecting: ${error instanceof Error ? error.message : String(error)}`);
+				await delay(this.#options.retryDelayMs(attempt++), undefined, { signal: cancel ?? signal }).catch(() => {});
+				continue;
+			}
+
+			if (lost !== undefined) {
+				if (cancel) throw unconfirmed(lost);
+				throw new JobLostError(`The job is lost: ${lost}. It was not started again.`);
+			}
+			if (!end) throw new Error("The job supervisor ended without a result");
+			if (offset < end.length) continue;
+			this.#unacknowledged.add(jobId);
+			if (cancel && end.survivors) throw unconfirmed("some processes could not be killed");
+			const reason = cancel || end.reason === "killed" ? "cancelled" : end.reason;
+			return {
+				jobId,
+				reason,
+				exitCode: reason === "exit" ? end.exitCode : null,
+				truncated: end.truncated,
+				logPath,
+			};
+		}
+	}
+
+	/** Remove logs in the VM that ended long enough ago and were read. */
+	async gc(options: { maxAgeSeconds?: number; signal?: AbortSignal } = {}): Promise<void> {
+		const acknowledged = [...this.#unacknowledged];
+		const args = ["gc", "--max-age", String(options.maxAgeSeconds ?? LOG_MAX_AGE_SECONDS)];
+		if (acknowledged.length > 0) args.push("--ack", acknowledged.join(","));
+		await this.#supervisor(args, options.signal ?? AbortSignal.timeout(30_000), () => {}, () => {});
+		for (const id of acknowledged) this.#unacknowledged.delete(id);
+	}
+
+	async #problem(signal: AbortSignal): Promise<VmProblem | undefined> {
+		// Not being able to ask is the same as not knowing: keep trying.
+		return this.#vm.problem(signal).catch(() => undefined);
+	}
+
+	/** Run the supervisor, uploading it first when this VM doesn't have this version. */
+	async #supervisor(
+		args: readonly string[],
+		signal: AbortSignal,
+		onStdout: (bytes: Uint8Array) => void,
+		onControl: (message: Control) => void,
+	): Promise<void> {
+		for (let installed = false; ; installed = true) {
+			let pending = "";
+			let diagnostics = "";
+			const decoder = new TextDecoder();
+			const code = await this.#vm.run({
+				argv: ["sh", "-c", RUN_SCRIPT, "sh", SUPERVISOR_HASH, ...args],
+				signal,
+				onStdout,
+				onStderr: (bytes) => {
+					const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
+					pending = lines.pop() ?? "";
+					for (const line of lines) {
+						if (line.startsWith('{"boat": ')) onControl(JSON.parse(line) as Control);
+						else diagnostics = `${diagnostics}${line}\n`.slice(-4000);
+					}
+				},
+			});
+			if (code === 0) return;
+			if (code !== NOT_INSTALLED || installed) {
+				throw new Error(`The job supervisor failed with exit code ${code}: ${(diagnostics + pending).trim()}`);
+			}
+			await this.#install(signal);
+		}
+	}
+
+	async #install(signal: AbortSignal): Promise<void> {
+		let diagnostics = "";
+		const code = await this.#vm.run({
+			argv: ["python3", "-c", INSTALL_SCRIPT, SUPERVISOR_HASH],
+			stdin: SUPERVISOR,
+			signal,
+			onStdout: () => {},
+			onStderr: (bytes) => {
+				diagnostics += Buffer.from(bytes).toString("utf8");
+			},
+		});
+		if (code !== 0) throw new Error(`Cannot install the job supervisor in the VM: ${diagnostics.trim()}`);
+	}
+}
+
+function unconfirmed(why: string): CancelUnconfirmedError {
+	return new CancelUnconfirmedError(`Cancellation is unconfirmed, the command may still be running: ${why}`);
+}
