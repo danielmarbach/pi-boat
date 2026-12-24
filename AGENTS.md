@@ -55,7 +55,10 @@ pi-boat exists to keep commands off the host and host secrets off the VM.
 - Never run the real `boat` CLI in development or tests: it costs money and uses a personal
   account. Tests use the fake in `test/fixture`.
 - Never start a command a second time when its outcome is unknown.
-- What the VM sends is untrusted: validate ids, names and paths before using them on the host.
+- What the VM sends is untrusted: validate ids, names and paths before using them on the host. Show its text, and a
+  project's, only through `printable`, unless pi's renderer strips it. Bound what is collected from it, and never throw
+  in a callback of the connection: that crashes pi.
+- A project's `.pi/boat.json` widens what is uploaded or spent only after the user saw it and said yes.
 - Use argv, not shell strings; where a shell is needed, use a fixed script with positional
   parameters.
 - A delivery changes only `refs/boat/`, `boat/<branch>` and, when the user says so, fast-forwards the branch. Never
