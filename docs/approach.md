@@ -34,6 +34,11 @@ Every way of falling back to local tools has to end in an error:
 | Another package provides a tool of the same name | The call is blocked, and the message names the package |
 | `/reload` after a broken update | The tools are blocked. A small entry file sets up the block before it loads anything else |
 | A boat session is resumed without the flag | The session is recognised and uses the VM |
+| `/new` or fork in such a session | The new session is a boat session too |
+
+A boat session is recognised by an entry in the session. pi writes a session file only once the model has answered, so
+the entry isn't always readable for the session before. pi-boat therefore also leaves an empty `<session file>.boat`
+next to each boat session.
 
 **What's left:** if the entry file itself breaks and you run `/reload`, pi's local tools come back. Restart pi after an
 update that reports an extension error.
@@ -55,8 +60,9 @@ keep working while your laptop is closed, run pi on a machine that stays on.
 
 **Decision:** your committed code goes to the VM, and the agent's commits come back, as git bundles over the existing connection.
 
-**Why:** the VM needs no GitHub access, and neither side runs git's network protocol against the other. The host checks what
-comes back in a separate repository before it touches yours.
+**Why:** the VM needs no GitHub access, and neither side runs git's network protocol against the other. What comes back is
+unpacked in a separate repository first. Your repository then fetches it from there and checks every object. It takes only
+the one branch, under `refs/boat/`.
 
 The VM uses the same absolute path as your checkout, so paths in prompts, skills and tool results are valid on both sides.
 
@@ -68,7 +74,14 @@ verifies the signature, the file tree and the message.
 **Rejected:** forwarding an SSH agent. In a test, the VM used a forwarded agent to sign a commit its owner had never seen,
 and it passed `git verify-commit` on the host.
 
-**Consequence:** the delivered commits have different hashes from the ones in the VM.
+Delivery takes a straight line of commits on top of the uploaded one. Merges, rewritten histories and messages that aren't
+UTF-8 are refused, because re-creating them would change what they are. The result goes to `boat/<branch>`. Your branch is
+only fast-forwarded, and only when you say so. Nothing is merged or pushed.
+
+**Consequence:** the delivered commits have different hashes from the ones in the VM. A delivered commit has the same files
+as the VM's commit, so once your branch has it, pi-boat moves the VM's branch to it. That changes neither the files nor the
+index in the VM, and uncommitted work stays. It happens after a fast-forward, or at the next start after you merged
+`boat/<branch>` yourself. It doesn't work after a rebase or a cherry-pick.
 
 ## What this doesn't protect
 
@@ -80,13 +93,15 @@ and it passed `git verify-commit` on the host.
 - **Outbound traffic isn't limited.** Code in the VM can reach the internet. boat's network policies need a higher plan.
 - **pi's own interface reads the host.** `@file` completion and the branch in the footer show your local checkout.
 
+The [README](../README.md#security-limits) lists these limits in full.
+
 ## Where VMs run
 
 boat selects the region, and VMs can start in Europe or Japan. Of seven VMs created from Europe, six had a round trip of 9 to
 38 ms and one had 222 ms. Resuming a stopped VM once moved it from one to the other.
 
-pi-boat measures the round trip before it uploads anything and offers to replace a distant new VM. It can't move a VM
-that already holds work. A short round trip is a hint about the location, not proof of it.
+pi-boat measures the round trip before it uploads anything and replaces a distant new VM, at most three times. It can't
+move a VM that already holds work. A short round trip is a hint about the location, not proof of it.
 
 ## Measurements
 

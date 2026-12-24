@@ -2,6 +2,20 @@
 
 Instructions for AI coding agents (and contributors) working in this repository.
 
+pi-boat is a pi extension: with `pi --boat`, pi stays on the host and its tools run in a boat VM. `README.md` says what
+it does for users, `docs/approach.md` why it works that way. Keep both true when behaviour changes; error messages
+quoted in the README's troubleshooting table must match the code.
+
+## Layout
+
+- `extensions/index.ts`: the entry file. It sets up the guards before it loads anything else, so it imports nothing
+  from this package statically.
+- `src/main.ts` connects pi's events to `src/session.ts` (one session's VM) and `src/tools.ts`, `src/guard.ts`.
+- `src/commands.ts`, `src/remove.ts`: `/boat`. `src/commits.ts`, `src/deliver.ts` work on the host repository only;
+  `src/vm-commits.ts` moves commits between it and the VM.
+- `vm/`: scripts that run in the VM.
+- `test/fixture/`: the fake `boat`, the container VM, the scripted model.
+
 ## Changelog
 
 This project keeps a [`CHANGELOG.md`](./CHANGELOG.md) following the
@@ -44,6 +58,9 @@ pi-boat exists to keep commands off the host and host secrets off the VM.
 - What the VM sends is untrusted: validate ids, names and paths before using them on the host.
 - Use argv, not shell strings; where a shell is needed, use a fixed script with positional
   parameters.
+- A delivery changes only `refs/boat/`, `boat/<branch>` and, when the user says so, fast-forwards the branch. Never
+  merge or push for the user, and never deliver unsigned without asking.
+- Delete a VM only after listing what would be lost, and forget it only once boat says it is gone.
 - A pi started by a test gets a temporary `PI_CODING_AGENT_DIR` and `PI_OFFLINE=1`.
 - For every safety test, check once that it fails when the protection is removed.
 
@@ -54,5 +71,10 @@ pi-boat exists to keep commands off the host and host secrets off the VM.
 - `npm run test:integration`: needs Docker, `ssh` and `ssh-keygen`. Containers and images are
   named `pi-boat-test-*` and containers are removed when the tests end.
 - `npm test`: unit and integration.
+- `npm run test:live`: a real boat VM. Only a person runs it (`PI_BOAT_LIVE=1`); never an agent, and never CI.
+- Tests that sign use a throwaway key and their own git config (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`), never
+  the machine's identity or agent.
+
+Unit tests need git 2.34 or newer and `ssh-keygen` for signing.
 
 The scripts in `vm/` run in the VM: standard library only, Python 3.10 or newer.

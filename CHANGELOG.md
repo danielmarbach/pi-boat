@@ -16,7 +16,9 @@ pi-boat — what changed for them, not how it was implemented internally.
   path as your checkout. What is committed on your branch is uploaded; uncommitted changes are not.
 - Before anything is uploaded or a VM is created, pi-boat shows what it will send and asks. `--boat-yes` approves
   without asking.
-- One VM per repository: it is reused, resumed when stopped, and replaced when a new one is too far away.
+- Commands keep running through a lost connection or a sleeping laptop, and their output continues where it stopped.
+- One VM per repository: it is reused, resumed when stopped, and replaced when a new one is too far away. Its lease is
+  extended while pi runs.
 - `.pi/boat.json` and `<agentDir>/boat.json` set the machine size, lease, round trip limit, setup script, uploaded
   skills and blocked tools.
 - `/boat status` and `/boat retry`.
@@ -24,10 +26,10 @@ pi-boat — what changed for them, not how it was implemented internally.
   git identity, signs them as your git config says and verifies each one. It never merges or pushes, and offers to
   fast-forward your branch when that is possible. After that the VM goes on from the delivered commits; uncommitted
   work in the VM stays.
-- `/boat rm` deletes the VM. It asks first when something would be lost: running commands, uncommitted files, other
-  branches, a detached `HEAD`, stashes, undelivered commits, or a VM it can't check. Records are removed only after
-  boat confirms that the VM is gone.
 - The VM's commits are collected when a session ends, and `/boat status` says how many wait for delivery.
+- `/boat rm` deletes the VM. It asks first when something would be lost: running commands, uncommitted files, other
+  branches, a detached `HEAD`, stashes, undelivered commits, or a VM it can't check. It forgets the VM only after boat
+  confirms that it is gone.
 - A boat session stays one when resumed without `--boat`, and so do the sessions started from it with `/new` or
   fork.
 - `pi --boat "prompt"` sends the prompt, although pi reads it as the value of `--boat` and drops it.
