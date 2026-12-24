@@ -42,7 +42,8 @@ export async function connectRepo(cli: BoatCli, agentDir: string, repoPath: stri
 	return { link: new VmLink(cli, binding), binding };
 }
 
-function startLease(cli: BoatCli, { vmId, leaseMinutes }: Binding, failed: (error: Error) => void): () => void {
+/** Keep the VM for another lease, again and again, while this process runs. */
+export function startLease(cli: Pick<BoatCli, "extend">, { vmId, leaseMinutes }: Pick<Binding, "vmId" | "leaseMinutes">, failed: (error: Error) => void): () => void {
 	const timer = setInterval(() => {
 		cli.extend(vmId, leaseMinutes * 60).catch(failed);
 	}, LEASE_RENEWAL_MS);
