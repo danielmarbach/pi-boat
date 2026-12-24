@@ -54,13 +54,25 @@ export class VmContainer {
 	static async start(): Promise<VmContainer> {
 		buildImage();
 		const name = `pi-boat-test-${randomBytes(6).toString("hex")}`;
-		const port = await freePort();
 		live.add(name);
-		// SYS_ADMIN only so that a test can give the "rebooted" VM a new boot id.
-		docker(
-			"run", "-d", "--name", name, "--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined",
-			"-p", `127.0.0.1:${port}:22`, IMAGE,
-		);
+		const run = (port: number) =>
+			// SYS_ADMIN only so that a test can give the "rebooted" VM a new boot id.
+			docker(
+				"run", "-d", "--name", name, "--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined",
+				"-p", `127.0.0.1:${port}:22`, IMAGE,
+			);
+		let port = await freePort();
+		for (let attempt = 1; ; attempt++) {
+			try {
+				run(port);
+				break;
+			} catch (error) {
+				// Something else can take the free port before Docker binds it.
+				if (attempt === 5 || !/address already in use|port is already allocated/.test(String(error))) throw error;
+				docker("rm", "-f", name);
+				port = await freePort();
+			}
+		}
 		const vm = new VmContainer(name, port);
 		await vm.#waitForSsh();
 		return vm;
