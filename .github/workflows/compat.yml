@@ -1,0 +1,63 @@
+name: Compatibility
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pi ${{ matrix.pi }}, pi-env ${{ matrix.pi-env }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pi: pinned
+            pi-env: pinned
+          - pi: latest
+            pi-env: pinned
+          - pi: latest
+            pi-env: latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the versions under test
+        env:
+          PI: ${{ matrix.pi }}
+          PI_ENV: ${{ matrix.pi-env }}
+        run: |
+          version() {
+            if [ "$1" = latest ]; then
+              npm view "$2" version
+            else
+              node -p 'const p = require("./package.json"); ({ ...p.dependencies, ...p.devDependencies })[process.argv[1]]' "$2"
+            fi
+          }
+          PI_VERSION=$(version "$PI" @earendil-works/pi-coding-agent)
+          PI_ENV_VERSION=$(version "$PI_ENV" @earendil-works/pi-env)
+          npm install --no-save "@earendil-works/pi-coding-agent@$PI_VERSION" "@earendil-works/pi-env@$PI_ENV_VERSION"
+          echo "PI_BOAT_EXPECT_PI=$PI_VERSION" >> "$GITHUB_ENV"
+          echo "PI_BOAT_EXPECT_PI_ENV=$PI_ENV_VERSION" >> "$GITHUB_ENV"
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test

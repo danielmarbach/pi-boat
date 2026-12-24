@@ -1,0 +1,157 @@
+name: Publish Package
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to simulate (e.g. v0.1.0)"
+        required: true
+      dry_run:
+        description: "Skip publishing (npm, GitHub release, milestone)"
+        type: boolean
+        default: true
+      run_npm:
+        description: "Run npm publish job"
+        type: boolean
+        default: true
+      run_release:
+        description: "Run GitHub release and milestone job"
+        type: boolean
+        default: true
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  # Passed to scripts through the environment, never pasted into them.
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  verify:
+    if: ${{ github.event_name == 'push' || inputs.run_npm || inputs.run_release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+          sparse-checkout: |
+            package.json
+            package-lock.json
+          sparse-checkout-cone-mode: false
+
+      - name: Verify tag matches package and lockfile versions
+        if: ${{ !inputs.dry_run }}
+        run: |
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          LOCK_VERSION=$(node -p "require('./package-lock.json').version")
+          LOCK_ROOT_VERSION=$(node -p "require('./package-lock.json').packages[''].version")
+
+          if [ "$TAG" != "v$PACKAGE_VERSION" ]; then
+            echo "Tag $TAG does not match package version v$PACKAGE_VERSION"
+            exit 1
+          fi
+
+          if [ "$LOCK_VERSION" != "$PACKAGE_VERSION" ] || [ "$LOCK_ROOT_VERSION" != "$PACKAGE_VERSION" ]; then
+            echo "package-lock.json versions ($LOCK_VERSION, packages[\"\"]: $LOCK_ROOT_VERSION) do not match package.json $PACKAGE_VERSION"
+            exit 1
+          fi
+
+  publish-npm:
+    needs: verify
+    if: ${{ github.event_name == 'push' || inputs.run_npm }}
+    runs-on: ubuntu-latest
+    environment: Release
+    permissions:
+      contents: read
+      id-token: write  # Required for npm OIDC trusted publishing
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - name: Update npm for OIDC trusted publishing
+        run: npm install -g npm@latest  # Requires npm >= 11.5.1
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+      - name: Publish to npm
+        if: ${{ !inputs.dry_run }}
+        run: npm publish  # Provenance attestation is automatic via OIDC trusted publishing
+
+  create-release:
+    needs: [verify, publish-npm]
+    if: ${{ always() && (github.event_name == 'push' || inputs.run_release) && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && (needs.publish-npm.result == 'success' || needs.publish-npm.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # Required to create GitHub releases
+      issues: write    # Required to close milestones
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
+      - name: Extract release notes from changelog
+        run: |
+          VERSION="${TAG#v}"
+          awk -v heading="## [${VERSION}]" 'index($0, heading) == 1 {found=1; next} found && /^## \[/ {exit} found {print}' CHANGELOG.md \
+            | sed '/./,$!d' \
+            > RELEASE_NOTES_LATEST.md
+          echo "Extracted release notes for v${VERSION}:"
+          cat RELEASE_NOTES_LATEST.md
+
+      - name: Create GitHub release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --notes-file RELEASE_NOTES_LATEST.md
+
+      - name: Close milestone
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MILESTONE=$(gh api "repos/$GITHUB_REPOSITORY/milestones" \
+            --jq '.[] | select(.title == env.TAG) | .number' 2>/dev/null || true)
+          if [ -n "$MILESTONE" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/milestones/$MILESTONE" \
+              -X PATCH -f state=closed
+            echo "Closed milestone $TAG (#$MILESTONE)"
+          else
+            echo "No milestone named $TAG found, skipping"
+          fi
