@@ -297,13 +297,15 @@ exec ssh-keygen "\${args[@]}"
 	test("names files of the range that can make the host run something", async () => {
 		const r = repos();
 		gitIn(r.host, ["config", "core.hooksPath", "tools/hooks"]);
-		r.work({ ".PI/settings.json": "{}", "sub/.github/workflows/x.yml": "", "tools/hooks/pre-push": "", "src/a": "", ".husky/x": "" });
+		r.work({ ".PI/settings.json": "{}", "sub/.github/workflows/x.yml": "", "tools/hooks/pre-push": "", "src/a": "", ".husky/x": "", "a/.gitattributes": "", ".gitmodules": "" });
 		gitIn(r.vm, ["rm", "-q", ".husky/x"]);
 		r.work({}, "removed again");
 		const tip = await collect(r.link(), r.binding());
 		assert.deepEqual((await riskyPaths(r.host, r.base, tip)).sort(), [
 			".PI/settings.json",
+			".gitmodules",
 			".husky/x",
+			"a/.gitattributes",
 			"sub/.github/workflows/x.yml",
 			"tools/hooks/pre-push",
 		]);

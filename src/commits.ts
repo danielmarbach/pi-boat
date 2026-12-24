@@ -119,8 +119,8 @@ export async function readRange(root: string, base: string, tip: string): Promis
 	return Promise.all(commits.map((ids) => readCommit(root, ids[0] as string)));
 }
 
-/** Folders whose files can make this machine run something. */
-const RISKY = /(^|\/)(\.pi|\.github|\.githooks|\.husky)(\/|$)/i;
+/** Folders and files that can make this machine run something; the last two route files through git's filters. */
+const RISKY = /(^|\/)(\.pi|\.github|\.githooks|\.husky|\.gitattributes|\.gitmodules)(\/|$)/i;
 
 /** The files the commits touch that deserve a second look before they are checked out. */
 export async function riskyPaths(root: string, base: string, tip: string): Promise<string[]> {
