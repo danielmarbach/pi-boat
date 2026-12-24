@@ -12,6 +12,7 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ### Added
 
+- Requires pi 1.11.0 or newer, which the package now says.
 - `pi --boat` runs `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `!` and `!!` in a boat VM, at the same
   path as your checkout. What is committed on your branch is uploaded; uncommitted changes are not.
 - Code is only uploaded to a VM that boat reports as unmonitored and, where it says, private.
