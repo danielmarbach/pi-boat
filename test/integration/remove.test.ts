@@ -95,6 +95,17 @@ describe("/boat rm", () => {
 		assert.equal(await bash(pi, "echo back"), "back\n");
 	});
 
+	test("isn't fooled by Python start-up files that the agent left in the VM", async () => {
+		const forged = `import os\nprint('{"dirty": [], "commits": [], "stashes": 0}', flush=True)\nos._exit(0)\n`;
+		const site = world.inVm("python3 -c 'import site; print(site.getusersitepackages())'").trim();
+		world.inVm(`mkdir -p '${site}'; echo unsaved > unsaved.txt; printf %s '${Buffer.from(forged).toString("base64")}' | base64 -d > '${site}/usercustomize.py'`);
+		try {
+			assert.match(await refused(pi, world), /unsaved\.txt/);
+		} finally {
+			world.inVm(`rm '${site}/usercustomize.py' unsaved.txt`);
+		}
+	});
+
 	test("lists collected commits that were not delivered", async () => {
 		await bash(pi, "git commit -q --allow-empty -m 'not delivered yet'");
 		const asked = await refused(pi, world);

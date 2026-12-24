@@ -81,7 +81,7 @@ async function lossesInVm(session: BoatSession, { link, binding }: LiveVm): Prom
 	await session
 		.locked(repoPath, () => collect(link, binding))
 		.catch((error: Error) => losses.push(`The VM's commits could not be collected: ${printable(error.message)}`));
-	const result = await link.run(["python3", "-c", INSPECT, repoPath, branch, baseCommit]);
+	const result = await link.run(["python3", "-I", "-S", "-c", INSPECT, repoPath, branch, baseCommit]);
 	if (result.exitCode !== 0) {
 		losses.push(`The repository in VM ${vmId} could not be checked: ${printable(result.stderr.trim())}`);
 		return losses;

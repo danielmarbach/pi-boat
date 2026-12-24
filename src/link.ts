@@ -93,7 +93,7 @@ export class VmLink {
 	}
 
 	async search<T>(operation: "ls" | "find" | "grep", args: object, signal?: AbortSignal): Promise<T> {
-		const result = await this.run(["python3", "-c", SEARCH, operation, JSON.stringify(args)], { signal });
+		const result = await this.run(["python3", "-I", "-S", "-c", SEARCH, operation, JSON.stringify(args)], { signal });
 		if (result.exitCode !== 0) throw new Error(`${operation} failed in the VM: ${result.stderr.trim()}`);
 		return JSON.parse(result.stdout.toString("utf8")) as T;
 	}
