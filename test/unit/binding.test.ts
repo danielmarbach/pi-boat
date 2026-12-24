@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -62,5 +62,32 @@ describe("the lock of a repository", () => {
 		const gone = spawnSync(process.execPath, ["-e", ""]).pid;
 		await writeFile(path.join(agentDir, "boat", "repos", lockFile), String(gone));
 		assert.equal(await withRepoLock(agentDir, "/repo", AbortSignal.timeout(5000), async () => "ran"), "ran");
+	});
+
+	test("is not taken from someone who took it over in the meantime", async () => {
+		let name = "";
+		await withRepoLock(agentDir, "/repo", never, async () => {
+			name = (await files()).find((file) => file.endsWith(".lock")) as string;
+		});
+		const lock = path.join(agentDir, "boat", "repos", name);
+		const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+		// A FIFO holds the waiter between seeing the stale lock and reading whose it was.
+		execFileSync("mkfifo", [lock]);
+		let ran = false;
+		const waiter = withRepoLock(agentDir, "/repo", AbortSignal.timeout(1000), async () => {
+			ran = true;
+		});
+		const rejected = assert.rejects(waiter);
+		const stale = await open(lock, "w");
+		const fresh = path.join(agentDir, "boat", "fresh");
+		await writeFile(fresh, String(process.pid));
+		await rename(fresh, lock);
+		await stale.write(String(gone));
+		await stale.close();
+		await rejected;
+		assert.equal(ran, false);
+		assert.equal(await readFile(lock, "utf8"), String(process.pid));
+		await rm(lock);
+		assert.deepEqual(await files(), []);
 	});
 });

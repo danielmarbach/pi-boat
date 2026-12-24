@@ -85,6 +85,25 @@ function isAlive(pid: number): boolean {
 	}
 }
 
+/**
+ * Remove the lock of a process that is gone. Renaming takes it in one step, so two waiters can't both remove it; if
+ * another waiter took over in the meantime, what was renamed is their fresh lock, which goes back.
+ */
+async function removeStaleLock(lock: string, owner: number, aside: string): Promise<void> {
+	try {
+		await rename(lock, aside);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+		throw error;
+	}
+	if (Number(await readFile(aside, "utf8")) !== owner) {
+		await link(aside, lock).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "EEXIST") throw error;
+		});
+	}
+	await rm(aside, { force: true });
+}
+
 /** One preparation or removal per repository at a time, across pi processes. */
 export async function withRepoLock<T>(agentDir: string, repoPath: string, signal: AbortSignal, run: () => Promise<T>): Promise<T> {
 	const lock = `${recordFile(agentDir, repoPath)}.lock`;
@@ -102,7 +121,7 @@ export async function withRepoLock<T>(agentDir: string, repoPath: string, signal
 				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			}
 			const owner = Number(await readFile(lock, "utf8").catch(() => ""));
-			if (owner > 0 && !isAlive(owner)) await rm(lock, { force: true });
+			if (owner > 0 && !isAlive(owner)) await removeStaleLock(lock, owner, `${mine}.stale`);
 			else await delay(200, undefined, { signal });
 		}
 		try {
