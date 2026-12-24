@@ -3,11 +3,11 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Binding, boatDir, isBinding, removeRecord } from "./binding.ts";
+import { boatDir, isBinding, removeRecord } from "./binding.ts";
 import { BoatGoneError } from "./boat-cli.ts";
 import { say } from "./commands.ts";
 import { printable, tipRef } from "./commits.ts";
-import { removeMap, undelivered } from "./deliver.ts";
+import { collectedUndelivered, removeMap } from "./deliver.ts";
 import { git } from "./repo.ts";
 import type { BoatSession, LiveVm } from "./session.ts";
 import { collect } from "./vm-commits.ts";
@@ -95,15 +95,6 @@ async function lossesInVm(session: BoatSession, { link, binding }: LiveVm): Prom
 	return losses;
 }
 
-async function collectedButOpen(binding: Binding): Promise<string[]> {
-	const { repoPath, vmId, baseCommit } = binding;
-	const tip = await git(repoPath, ["rev-parse", "--verify", "-q", tipRef(vmId)]).then(
-		(out) => out.trim(),
-		() => undefined,
-	);
-	return tip === undefined ? [] : undelivered(repoPath, vmId, baseCommit, tip);
-}
-
 /** True once boat says it does not know the VM any more. */
 async function confirmedGone(session: BoatSession, vmId: string): Promise<boolean> {
 	for (const deadline = Date.now() + GONE_TIMEOUT_MS; ; await delay(GONE_POLL_MS)) {
@@ -136,7 +127,7 @@ export async function remove(session: BoatSession, ctx: ExtensionContext): Promi
 			.withVm((vm) => lossesInVm(session, vm))
 			.catch((error: Error) => [`The VM can't be reached, so nothing in it could be checked: ${printable(error.message)}`]);
 	}
-	const open = isBinding(record) ? await collectedButOpen(record) : [];
+	const open = isBinding(record) ? await collectedUndelivered(record) : [];
 	if (open.length > 0) {
 		losses.push(`Commits that were collected but not delivered (they stay in ${tipRef(vmId)}):`, ...listed(open));
 	}
@@ -179,7 +170,8 @@ export async function remove(session: BoatSession, ctx: ExtensionContext): Promi
 			await removeMap(repoPath, vmId);
 		}
 		const kept = open.length > 0 ? ` The undelivered commits stay in ${tipRef(vmId)}.` : "";
-		say(ctx, `VM ${vmId} ${exists ? "was removed" : "no longer existed; its record was removed"}.${kept}`);
+		const done = exists ? "was removed" : "is unknown to boat (deleted, or of another boat account); its record was removed";
+		say(ctx, `VM ${vmId} ${done}.${kept}`);
 		return true;
 	});
 	await session.discard(removed ? "the VM was removed with /boat rm" : "the removal of the VM is unconfirmed");

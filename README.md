@@ -377,6 +377,7 @@ It forgets the VM only after boat confirms it is gone. Commits you didn't delive
 | `boat new: ...` | boat refused to create a VM, for instance because of a limit of your plan. `boat limits` |
 | `boat ... could not be run` | Install the `boat` CLI and put it on your `PATH` |
 | `VM bx_... is stopped. Run /boat retry.` | `/boat retry` resumes it |
+| `boat does not know the VM ... of this repository` | It was deleted, or boat is signed in to another account. In the second case, switch back before the new VM is used. Commits you didn't deliver stay in the ref it names |
 | `The job is lost: ... It was not started again.` | The VM restarted or the command's supervisor died. Check what the command did before you run it again |
 | `Cancellation is unconfirmed, the command may still be running` | Check in the VM with `ps`, or stop the VM |
 | `The VM holds the branch ...` | Switch back to that branch, or `/boat rm` |

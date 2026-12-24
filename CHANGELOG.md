@@ -20,7 +20,8 @@ pi-boat — what changed for them, not how it was implemented internally.
   (`skills`, `machine`, `leaseMinutes`, `maxRoundTripMs`); those are ignored unless you approved them interactively.
 - Commands keep running through a lost connection or a sleeping laptop, and their output continues where it stopped.
 - One VM per repository: it is reused, resumed when stopped, and replaced when a new one is too far away. Its lease is
-  extended while pi runs.
+  extended while pi runs. When boat no longer knows the VM, pi-boat names it and the undelivered commits it leaves
+  behind.
 - `.pi/boat.json` and `<agentDir>/boat.json` set the machine size, lease, round trip limit, setup script, uploaded
   skills and blocked tools.
 - `/boat status`, which never starts or resumes a VM, and `/boat retry`.

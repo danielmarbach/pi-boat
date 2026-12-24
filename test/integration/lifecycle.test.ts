@@ -249,6 +249,21 @@ describe("between two sessions", () => {
 		await pi.close();
 		world.git("switch", "-q", "main");
 	});
+
+	test("says which VM and which commits it leaves behind when boat no longer knows the VM", async () => {
+		await world.addVm();
+		world.boat.update((state) => {
+			delete state.sandboxes.bx_test0001;
+		});
+		const pi = world.pi(["--boat", "--approve", "--boat-yes"]);
+		await run(pi, "true");
+		assert.match(
+			notifications(pi).join("\n"),
+			/does not know the VM bx_test0001.*another boat account.*not delivered stay in refs\/boat\/bx_test0001\/tip\./,
+		);
+		assert.match(world.git("log", "-1", "--format=%s", "refs/boat/bx_test0001/tip"), /vm work/);
+		await pi.close();
+	});
 });
 
 describe("a new VM that is far away", () => {

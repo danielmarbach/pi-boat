@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { DeliveryError, printable, readCommit, type VmCommit } from "./commits.ts";
+import { DeliveryError, printable, readCommit, tipRef, type VmCommit } from "./commits.ts";
 import { git, isAncestor, OBJECT_ID, succeeds } from "./repo.ts";
 
 const run = promisify(execFile);
@@ -189,6 +189,15 @@ export async function undelivered(root: string, vmId: string, base: string, tip:
 		open.push(`${id.slice(0, 12)} ${printable(subject)}`);
 	}
 	return open;
+}
+
+/** The commits of the VM that are safe on the host and still wait for delivery, also when the VM is gone. */
+export async function collectedUndelivered({ repoPath, vmId, baseCommit }: { repoPath: string; vmId: string; baseCommit: string }): Promise<string[]> {
+	const tip = await git(repoPath, ["rev-parse", "--verify", "-q", tipRef(vmId)]).then(
+		(out) => out.trim(),
+		() => undefined,
+	);
+	return tip === undefined ? [] : undelivered(repoPath, vmId, baseCommit, tip);
 }
 
 export const deliveryBranch = (branch: string) => `boat/${branch}`;

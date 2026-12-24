@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { boatDir, removeRecord, type VmRecord, writeRecord } from "./binding.ts";
+import { type Binding, boatDir, isBinding, removeRecord, type VmRecord, writeRecord } from "./binding.ts";
 import { type BoatCli, BoatGoneError } from "./boat-cli.ts";
+import { tipRef } from "./commits.ts";
 import type { BoatConfig } from "./config.ts";
+import { collectedUndelivered } from "./deliver.ts";
 import { type VmAddress, VmLink } from "./link.ts";
 import { decidePlacement, measureRoundTrip } from "./placement.ts";
 import { authorizeKey, ensureKeyPair, parseEndpoint, writeKnownHosts } from "./ssh.ts";
@@ -43,7 +45,7 @@ export async function provision(context: ProvisionContext, record: VmRecord | un
 		signal.throwIfAborted();
 		let vmId = existing;
 		if (vmId !== undefined && !(await usable(context, vmId))) {
-			context.warn(`The VM ${vmId} of this repository no longer exists; creating a new one.`);
+			context.warn(await forgotten(vmId, record));
 			await removeRecord(agentDir, repoPath);
 			vmId = undefined;
 		}
@@ -127,6 +129,13 @@ async function usable({ cli, signal, progress }: ReachContext, vmId: string): Pr
 			await delay(2000, undefined, { signal });
 		}
 	}
+}
+
+/** boat answers "not found" also for a VM of another account, so say which VM and what of it is still here. */
+async function forgotten(vmId: string, record: VmRecord | Binding | undefined): Promise<string> {
+	const open = isBinding(record) ? await collectedUndelivered(record).catch(() => [tipRef(vmId)]) : [];
+	const kept = open.length === 0 ? "" : ` Its commits that you have not delivered stay in ${tipRef(vmId)}.`;
+	return `boat does not know the VM ${vmId} of this repository: it was deleted, or you are signed in to another boat account. Creating a new one.${kept}`;
 }
 
 function vmName(repoPath: string): string {
