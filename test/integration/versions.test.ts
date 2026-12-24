@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { test } from "node:test";
-import { VERSION } from "@earendil-works/pi-coding-agent";
 import { VmFixture } from "../fixture/job-fixture.ts";
+
+// A test started from within pi inherits this, and pi would report the version of that installation.
+delete process.env.PI_PACKAGE_DIR;
+const { VERSION } = await import("@earendil-works/pi-coding-agent");
 
 const manifest = (file: string | URL) =>
 	JSON.parse(readFileSync(file, "utf8")) as {
