@@ -1,0 +1,116 @@
+import { createHash, randomBytes } from "node:crypto";
+import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Endpoint } from "./ssh.ts";
+
+/** What the host knows about a repository's VM, in `<agentDir>/boat/repos/<hash>.json`. */
+export interface VmRecord {
+	vmId: string;
+	repoPath: string;
+}
+
+/** A record of a VM that preparation finished for: everything needed to connect to it. */
+export interface Binding extends VmRecord {
+	endpoint: Endpoint;
+	identityFile: string;
+	knownHostsFile: string;
+	bootId: string;
+	branch: string;
+	/** The last host commit that was uploaded; what the VM's branch has beyond it was made in the VM. */
+	baseCommit: string;
+	exclude: string[];
+	leaseMinutes: number;
+	/** Hash of the setup script that last succeeded in this VM. */
+	setupHash?: string | undefined;
+}
+
+export const boatDir = (agentDir: string) => path.join(agentDir, "boat");
+
+const recordFile = (agentDir: string, repoPath: string) =>
+	path.join(boatDir(agentDir), "repos", `${createHash("sha256").update(repoPath).digest("hex").slice(0, 32)}.json`);
+
+async function readJson(file: string): Promise<unknown> {
+	try {
+		return JSON.parse(await readFile(file, "utf8"));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw new Error(`Cannot read ${file}: ${(error as Error).message}`);
+	}
+}
+
+async function writeJson(file: string, value: unknown): Promise<void> {
+	await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+	const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+	await writeFile(temporary, `${JSON.stringify(value, null, "\t")}\n`, { mode: 0o600 });
+	await rename(temporary, file);
+}
+
+export async function readRecord(agentDir: string, repoPath: string): Promise<VmRecord | Binding | undefined> {
+	const file = recordFile(agentDir, repoPath);
+	const value = (await readJson(file)) as Partial<Binding> | undefined;
+	if (value === undefined) return undefined;
+	if (value.repoPath !== repoPath || typeof value.vmId !== "string") throw new Error(`Not a record of ${repoPath}: ${file}`);
+	return value as VmRecord | Binding;
+}
+
+export const isBinding = (record: VmRecord | Binding | undefined): record is Binding => record !== undefined && "bootId" in record;
+
+export async function writeRecord(agentDir: string, record: VmRecord | Binding): Promise<void> {
+	await writeJson(recordFile(agentDir, record.repoPath), record);
+}
+
+export async function removeRecord(agentDir: string, repoPath: string): Promise<void> {
+	await rm(recordFile(agentDir, repoPath), { force: true });
+}
+
+const approvalsFile = (agentDir: string) => path.join(boatDir(agentDir), "approvals.json");
+
+export async function isApproved(agentDir: string, repoPath: string, hash: string): Promise<boolean> {
+	const approvals = (await readJson(approvalsFile(agentDir))) as Record<string, string> | undefined;
+	return approvals?.[repoPath] === hash;
+}
+
+export async function storeApproval(agentDir: string, repoPath: string, hash: string): Promise<void> {
+	const approvals = ((await readJson(approvalsFile(agentDir))) ?? {}) as Record<string, string>;
+	await writeJson(approvalsFile(agentDir), { ...approvals, [repoPath]: hash });
+}
+
+function isAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+/** One preparation or removal per repository at a time, across pi processes. */
+export async function withRepoLock<T>(agentDir: string, repoPath: string, signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+	const lock = `${recordFile(agentDir, repoPath)}.lock`;
+	const mine = `${lock}.${randomBytes(6).toString("hex")}`;
+	await mkdir(path.dirname(lock), { recursive: true, mode: 0o700 });
+	await writeFile(mine, String(process.pid), { mode: 0o600 });
+	try {
+		for (;;) {
+			signal.throwIfAborted();
+			try {
+				// `link` never replaces, and the file has its content from the start.
+				await link(mine, lock);
+				break;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			}
+			const owner = Number(await readFile(lock, "utf8").catch(() => ""));
+			if (owner > 0 && !isAlive(owner)) await rm(lock, { force: true });
+			else await delay(200, undefined, { signal });
+		}
+		try {
+			return await run();
+		} finally {
+			await rm(lock, { force: true });
+		}
+	} finally {
+		await rm(mine, { force: true });
+	}
+}
