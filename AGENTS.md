@@ -55,4 +55,4 @@ pi-boat exists to keep commands off the host and host secrets off the VM.
   named `pi-boat-test-*` and containers are removed when the tests end.
 - `npm test`: unit and integration.
 
-`vm/job.py` runs in the VM: standard library only, Python 3.10 or newer.
+The scripts in `vm/` run in the VM: standard library only, Python 3.10 or newer.

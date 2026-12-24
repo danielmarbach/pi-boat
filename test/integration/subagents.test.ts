@@ -71,6 +71,26 @@ describe("pi-subagents children", () => {
 		assert.equal(world.boat.calls().filter((call) => call[0] === "new").length, 1);
 	});
 
+	test("never prepare or upload, also when they load pi-boat's entry file and were forked", async () => {
+		world.write(
+			path.join(world.agentDir, "agents", "loaded.md"),
+			`---\nname: loaded\ndescription: loads pi-boat\ntools: bash\nextensions: ${path.join(PACKAGE, "extensions", "index.ts")}\n---\nDo the task.\n`,
+		);
+		const pi = world.pi();
+		await pi.run(["bash", { command: "true" }]);
+		// A child that prepared for itself would upload this commit.
+		world.commit({ "committed-later.txt": "later\n" });
+		const look = (file: string) => task(["bash", { command: `test -e committed-later.txt || echo not uploaded > ${file}` }]);
+		const results = await pi.run(
+			["subagent", { agent: "loaded", task: look("in-process.txt"), context: "fork", async: false }],
+			["subagent", { agent: "delegate", task: look("detached.txt"), context: "fork" }],
+		);
+		assert.deepEqual(results.filter((result) => result.isError), []);
+		await until(() => world.inVm("ls").includes("detached.txt"), "the background child");
+		assert.equal(world.inVm("cat in-process.txt detached.txt"), "not uploaded\nnot uploaded\n");
+		await pi.close();
+	});
+
 	test("are refused when there is no prepared VM to connect to", async () => {
 		const pi = world.pi();
 		const [first] = await pi.run(launch({}));
