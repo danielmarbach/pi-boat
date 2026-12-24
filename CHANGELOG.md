@@ -12,29 +12,29 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ### Added
 
-- Requires pi 1.11.0 or newer.
 - `pi --boat` runs `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `!` and `!!` in a boat VM, at the same
   path as your checkout. What is committed on your branch is uploaded; uncommitted changes are not.
 - Code is only uploaded to a VM that boat reports as unmonitored and, where it says, private.
-- Before anything is uploaded or a VM is created, pi-boat shows what it will send and asks. In this dialog, the one of
-  `/boat rm` and the one before an unsigned delivery, Enter takes the safe choice. `--boat-yes` approves
-  without asking and implies `--boat`. It doesn't approve what a project's `.pi/boat.json` asks to upload or spend
+- Before anything is uploaded or a VM is created, pi-boat shows what it will send and asks. In this dialog, the one
+  of `/boat rm` and the one before an unsigned delivery, Enter takes the safe choice. `--boat-yes` approves without
+  asking and implies `--boat`. It doesn't approve what a project's `.pi/boat.json` asks to upload or spend
   (`skills`, `machine`, `leaseMinutes`, `maxRoundTripMs`); those are ignored unless you approved them interactively.
 - Commands keep running through a lost connection or a sleeping laptop, and their output continues where it stopped.
-- One VM per repository: it is reused, resumed when stopped, and replaced when a new one is too far away. Its lease is
-  extended while pi runs. When boat no longer knows the VM, pi-boat names it and the undelivered commits it leaves
-  behind.
+- One VM per repository: it is reused, resumed when stopped, and replaced when a new one is too far away. Its lease
+  is extended while pi runs. When boat no longer knows the VM, pi-boat names it and the undelivered commits it
+  leaves behind.
 - `.pi/boat.json` and `<agentDir>/boat.json` set the machine size, lease, round trip limit, setup script, uploaded
   skills and blocked tools.
 - `/boat status`, which never starts or resumes a VM, and `/boat retry`.
 - `/boat deliver` brings the commits made in the VM to `boat/<branch>`. It shows them first, with their complete
-  messages and diffs on request, re-creates them under your git identity, signs them as your git config says and verifies each one. With `commit.gpgsign=false` and a key configured, it asks. It never merges or pushes, and offers to
-  fast-forward your branch when that is possible. After that the VM goes on from the delivered commits; uncommitted
-  work in the VM stays.
+  messages and diffs on request, re-creates them under your git identity, signs them as your git config says and
+  verifies each one. With `commit.gpgsign=false` and a key configured, it asks. It never merges or pushes, and
+  offers to fast-forward your branch when that is possible. After that the VM goes on from the delivered commits;
+  uncommitted work in the VM stays.
 - The VM's commits are collected when a session ends, and `/boat status` says how many wait for delivery.
 - `/boat rm` deletes the VM. It asks first when something would be lost: running commands, uncommitted files, other
-  branches, a detached `HEAD`, stashes, undelivered commits, or a VM, or its running commands, that it can't check. It forgets the VM only after boat
-  confirms that it is gone.
+  branches, a detached `HEAD`, stashes, undelivered commits, or a VM, or its running commands, that it can't check.
+  It forgets the VM only after boat confirms that it is gone.
 - A boat session stays one when resumed without `--boat`, and so do the sessions started from it with `/new` or
   fork.
 - `pi --boat "prompt"` sends the prompt, although pi reads it as the value of `--boat` and drops it.
@@ -42,3 +42,4 @@ pi-boat — what changed for them, not how it was implemented internally.
   terminal. Names in `skills` and `exclude` are restricted to letters, digits, `_`, `.`, `:`, `-` and `*`.
 - With `pi-subagents`, children run in the same VM. Launch options and subagent tools that would run commands or
   write files on your machine are blocked.
+- Requires pi 1.11.0 or newer.
