@@ -13,6 +13,9 @@ export interface Repo {
 	dirty: boolean;
 }
 
+/** A full commit id, as anything that names a commit across the VM boundary has to be. */
+export const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 export class RepoError extends Error {
 	override name = "RepoError";
 }
@@ -28,25 +31,44 @@ const GIT_REDIRECTS = [
 	"GIT_NAMESPACE",
 ];
 
-/** Run git on the host, argv only and without hooks. */
-export function git(cwd: string, args: readonly string[], options: { input?: string; signal?: AbortSignal | undefined } = {}): Promise<string> {
+export interface GitOptions {
+	input?: string | Uint8Array;
+	signal?: AbortSignal | undefined;
+	env?: NodeJS.ProcessEnv;
+	timeoutMs?: number;
+}
+
+/** Run git on the host, argv only and without hooks; its output as bytes. */
+export function gitBytes(cwd: string, args: readonly string[], options: GitOptions = {}): Promise<Buffer> {
 	const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0" };
 	for (const name of GIT_REDIRECTS) delete env[name];
+	Object.assign(env, options.env);
 	return new Promise((resolve, reject) => {
 		const child = execFile(
 			"git",
 			["-C", cwd, "-c", "core.hooksPath=/dev/null", ...args],
-			{ env, maxBuffer: 64 * 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}) },
+			{
+				env,
+				encoding: "buffer",
+				maxBuffer: 64 * 1024 * 1024,
+				timeout: options.timeoutMs ?? 0,
+				...(options.signal ? { signal: options.signal } : {}),
+			},
 			(error, stdout, stderr) => {
-				if (!error) resolve(stdout);
-				else reject(Object.assign(new RepoError(`git ${args[0]} failed: ${stderr.trim() || error.message}`), { code: error.code }));
+				if (!error) return resolve(stdout);
+				const why = stderr.toString("utf8").trim() || error.message;
+				const verb = args.find((arg, index) => !arg.startsWith("-") && args[index - 1] !== "-c");
+				reject(Object.assign(new RepoError(`git ${verb} failed: ${why}`), { code: error.code }));
 			},
 		);
 		child.stdin?.end(options.input ?? "");
 	});
 }
 
-const succeeds = (cwd: string, args: readonly string[]) =>
+export const git = async (cwd: string, args: readonly string[], options: GitOptions = {}): Promise<string> =>
+	(await gitBytes(cwd, args, options)).toString("utf8");
+
+export const succeeds = (cwd: string, args: readonly string[]) =>
 	git(cwd, args).then(
 		() => true,
 		() => false,

@@ -4,7 +4,7 @@ import { mkdtemp, open, readdir, readFile, realpath, rm, stat } from "node:fs/pr
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { type VmLink, VmScriptError } from "./link.ts";
-import { createBundle, isAncestor, isInside, type Repo } from "./repo.ts";
+import { createBundle, isAncestor, isInside, OBJECT_ID, type Repo } from "./repo.ts";
 
 /** Make `$1` a folder the VM user owns; host paths such as /Users need root. */
 const OWN_FOLDER = `set -e
@@ -32,8 +32,6 @@ else
 	git -C "$1" update-ref "refs/heads/$3" refs/boat/incoming
 fi
 git -C "$1" update-ref -d refs/boat/incoming`;
-
-const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 export async function ownFolder(link: VmLink, folder: string, signal?: AbortSignal): Promise<void> {
 	await link.script(OWN_FOLDER, [folder], signal);
