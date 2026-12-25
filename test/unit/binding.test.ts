@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { withRepoLock } from "../../src/binding.ts";
+import { readApproval, storeApproval, withRepoLock } from "../../src/binding.ts";
 
 describe("the lock of a repository", () => {
 	let agentDir: string;
@@ -89,5 +89,24 @@ describe("the lock of a repository", () => {
 		assert.equal(await readFile(lock, "utf8"), String(process.pid));
 		await rm(lock);
 		assert.deepEqual(await files(), []);
+	});
+});
+
+describe("approvals", () => {
+	test("are read in both forms, and nothing else passes for one", async () => {
+		const agentDir = await mkdtemp(path.join(tmpdir(), "pi-boat-test-"));
+		try {
+			assert.equal(await readApproval(agentDir, "/repo"), undefined);
+			await mkdir(path.join(agentDir, "boat"), { recursive: true });
+			await writeFile(path.join(agentDir, "boat", "approvals.json"), JSON.stringify({ "/old": "abc", "/odd": null }));
+			assert.deepEqual(await readApproval(agentDir, "/old"), { hash: "abc" });
+			assert.equal(await readApproval(agentDir, "/odd"), undefined);
+			const parts = { settings: { machine: '"small"' }, setupScript: "s", skills: {} };
+			await storeApproval(agentDir, "/repo", { hash: "def", parts });
+			assert.deepEqual(await readApproval(agentDir, "/repo"), { hash: "def", parts });
+			assert.deepEqual(await readApproval(agentDir, "/old"), { hash: "abc" });
+		} finally {
+			await rm(agentDir, { recursive: true, force: true });
+		}
 	});
 });

@@ -103,6 +103,59 @@ describe("approval", () => {
 	});
 });
 
+describe("the approval dialog", () => {
+	let world: World;
+	const data = () => path.join(world.agentDir, "skills", "picked", "data.txt");
+	before(async () => {
+		world = await World.start({
+			config: { skills: ["picked"], setup: "setup.sh" },
+			files: { "setup.sh": "true\n" },
+		});
+		world.write(path.join(path.dirname(data()), "SKILL.md"), "---\nname: picked\ndescription: picked\n---\n");
+		world.write(data(), "first\n");
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	/** The dialog of a new pi; none when nothing is asked. */
+	const asked = async (confirm = true) => {
+		const pi = world.pi();
+		pi.confirm = confirm;
+		await run(pi, "true");
+		await pi.close();
+		return confirmations(pi)[0];
+	};
+
+	test("says whether a VM exists, why it asks and what changed", async () => {
+		assert.match((await asked(false)) ?? "", /VM: none yet\nWhy it asks: nothing is approved for this repository yet\n/);
+
+		const yes = world.pi(["--boat", "--boat-yes"]);
+		await run(yes, "true");
+		await yes.close();
+		assert.match(
+			(await asked()) ?? "",
+			/VM: bx_test0001 exists and is used again\nWhy it asks: first interactive approval, although a VM exists \(an earlier start with --boat-yes\)\n/,
+		);
+		assert.equal(await asked(), undefined);
+
+		userConfig(world, { machine: "small" });
+		assert.match((await asked()) ?? "", /Why it asks: changed since your last approval: machine\n/);
+		world.commit({ "setup.sh": "echo more\n" });
+		world.write(data(), "second\n");
+		assert.match((await asked()) ?? "", /Why it asks: changed since your last approval: the setup script, skill picked\n/);
+	});
+
+	test("keeps an approval stored as the hash alone, and then lists no changes", async () => {
+		const file = path.join(world.agentDir, "boat", "approvals.json");
+		const approvals = JSON.parse(world.read(file) as string) as Record<string, { hash: string }>;
+		world.write(file, JSON.stringify({ [world.repo]: approvals[world.repo]?.hash }));
+		assert.equal(await asked(), undefined);
+		userConfig(world, { machine: "large" });
+		assert.match((await asked()) ?? "", /exists and is used again\nWhy it asks: something changed since your last approval\nRepository/);
+	});
+});
+
 describe("what a project asks for", () => {
 	let world: World;
 	const skillFile = () => path.join(world.agentDir, "skills", "picked", "data.txt");

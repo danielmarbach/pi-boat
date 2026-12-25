@@ -19,6 +19,7 @@ pi-boat — what changed for them, not how it was implemented internally.
   of `/boat rm` and the one before an unsigned delivery, Enter takes the safe choice. `--boat-yes` approves without
   asking and implies `--boat`. It doesn't approve what a project's `.pi/boat.json` asks to upload or spend
   (`skills`, `machine`, `leaseMinutes`, `maxRoundTripMs`); those are ignored unless you approved them interactively.
+  The dialog says whether a VM exists and why it asks, including what changed since your last approval.
 - Commands keep running through a lost connection or a sleeping laptop, and their output continues where it stopped.
   After pi was killed, the next start tells you and the agent which commands still run and which ended or were lost,
   with their log files in the VM, and `/boat status` lists them.

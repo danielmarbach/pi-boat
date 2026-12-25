@@ -3,9 +3,11 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { type ExtensionAPI, type ExtensionContext, formatSize, getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
+	type ApprovedParts,
 	type Binding,
-	isApproved,
+	changedParts,
 	isBinding,
+	readApproval,
 	readRecord,
 	storeApproval,
 	type VmRecord,
@@ -450,11 +452,11 @@ export class BoatSession {
 		const skills = await this.#selectedSkills(config, repo.root);
 		const uploaded = skills.filter((skill) => skill.files.length > 0);
 		const contents = uploaded.map(({ name, folder, files }) => [name, folder, files.map((file) => [file.target, file.sha256, file.executable])]);
-		const hash = createHash("sha256")
-			.update(JSON.stringify([repo.root, config, setup ?? null, contents]))
-			.digest("hex");
+		const sha256 = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+		const hash = sha256([repo.root, config, setup ?? null, contents]);
 		const dirty = "Uncommitted changes are not uploaded.";
-		const approved = await isApproved(this.agentDir, repo.root, hash);
+		const previous = await readApproval(this.agentDir, repo.root);
+		const approved = previous?.hash === hash;
 		if (approved || this.#pi.getFlag("boat-yes") === true) {
 			if (repo.dirty) this.#say(`pi-boat: ${dirty}`, "warning");
 			if (approved || requested.length === 0) {
@@ -478,7 +480,15 @@ export class BoatSession {
 			const bytes = files.reduce((total, file) => total + file.size, 0);
 			return `\n  ${name} (${folder}): ${files.length} ${files.length === 1 ? "file" : "files"}, ${formatSize(bytes)}`;
 		});
+		const parts: ApprovedParts = {
+			settings: Object.fromEntries(Object.entries(config).map(([key, value]) => [key, JSON.stringify(value ?? null)])),
+			setupScript: sha256(setup ?? null),
+			skills: Object.fromEntries(contents.map(([name, ...content]) => [name as string, sha256(content)])),
+		};
+		const record = await readRecord(this.agentDir, repo.root);
 		const summary = [
+			`VM: ${record ? `${record.vmId} exists and is used again` : "none yet"}`,
+			`Why it asks: ${whyAsked(previous?.parts, parts, previous !== undefined, record !== undefined)}`,
 			`Repository: ${repo.root}, branch ${repo.branch}`,
 			`Remote: ${repo.remoteUrl ?? "none"}`,
 			`Machine: ${config.machine}`,
@@ -494,7 +504,7 @@ export class BoatSession {
 		if ((await this.#ctx.ui.select(question, ["Cancel", "Upload"], { signal })) !== "Upload") {
 			throw new Error("Not approved: no VM was created and nothing was uploaded");
 		}
-		await storeApproval(this.agentDir, repo.root, hash);
+		await storeApproval(this.agentDir, repo.root, { hash, parts });
 		return { config, skills };
 	}
 
@@ -511,6 +521,16 @@ export class BoatSession {
 		if (this.#ctx.hasUI) this.#ctx.ui.notify(shown, level);
 		else process.stderr.write(`${shown}\n`);
 	}
+}
+
+function whyAsked(before: ApprovedParts | undefined, now: ApprovedParts, approvedBefore: boolean, hasVm: boolean): string {
+	if (!approvedBefore) {
+		return hasVm
+			? "first interactive approval, although a VM exists (an earlier start with --boat-yes)"
+			: "nothing is approved for this repository yet";
+	}
+	const changed = before ? changedParts(before, now) : [];
+	return changed.length > 0 ? `changed since your last approval: ${changed.join(", ")}` : "something changed since your last approval";
 }
 
 async function within<T>(milliseconds: number, work: Promise<T>): Promise<T> {

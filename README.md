@@ -71,7 +71,9 @@ notices, tells you, and sends it anyway.
 1. pi-boat checks the repository: it has a commit, a branch is checked out, it isn't a shallow clone and it isn't in a
    temporary folder.
 2. It reads the configuration.
-3. It shows what it is about to do and asks, with Cancel preselected: the repository and branch, the remote, the machine size, the lease, the
+3. It shows what it is about to do and asks, with Cancel preselected. It says whether this repository already has a VM
+   and why it asks: nothing was approved yet, the VM was started with `--boat-yes` so far, or which parts changed since
+   you last approved. It lists the repository and branch, the remote, the machine size, the lease, the
    round trip limit, the setup script, the skills it uploads with their number of files and size, and the tools it
    blocks. It also says when you have uncommitted changes, which are not uploaded. It asks again when the configuration,
    the setup script or the content of an uploaded skill changes. Without a UI (`pi -p`), add `--boat-yes`.

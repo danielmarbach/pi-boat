@@ -66,14 +66,40 @@ export async function removeRecord(agentDir: string, repoPath: string): Promise<
 
 const approvalsFile = (agentDir: string) => path.join(boatDir(agentDir), "approvals.json");
 
-export async function isApproved(agentDir: string, repoPath: string, hash: string): Promise<boolean> {
-	const approvals = (await readJson(approvalsFile(agentDir))) as Record<string, string> | undefined;
-	return approvals?.[repoPath] === hash;
+/** What an approval covered, part by part, so that the next dialog can say what changed. */
+export interface ApprovedParts {
+	/** Each setting as JSON. */
+	settings: Record<string, string>;
+	setupScript: string;
+	/** A hash of each uploaded skill. */
+	skills: Record<string, string>;
 }
 
-export async function storeApproval(agentDir: string, repoPath: string, hash: string): Promise<void> {
-	const approvals = ((await readJson(approvalsFile(agentDir))) ?? {}) as Record<string, string>;
-	await writeJson(approvalsFile(agentDir), { ...approvals, [repoPath]: hash });
+export interface Approval {
+	hash: string;
+	/** Missing in approvals that were stored as the hash alone. */
+	parts?: ApprovedParts;
+}
+
+export async function readApproval(agentDir: string, repoPath: string): Promise<Approval | undefined> {
+	const approvals = (await readJson(approvalsFile(agentDir))) as Record<string, string | Approval> | undefined;
+	const entry = approvals?.[repoPath];
+	return typeof entry === "string" ? { hash: entry } : (entry ?? undefined);
+}
+
+export async function storeApproval(agentDir: string, repoPath: string, approval: Required<Approval>): Promise<void> {
+	const approvals = ((await readJson(approvalsFile(agentDir))) ?? {}) as Record<string, string | Approval>;
+	await writeJson(approvalsFile(agentDir), { ...approvals, [repoPath]: approval });
+}
+
+export function changedParts(before: ApprovedParts, now: ApprovedParts): string[] {
+	const differing = (a: Record<string, string> = {}, b: Record<string, string> = {}) =>
+		[...new Set([...Object.keys(a), ...Object.keys(b)])].filter((key) => a[key] !== b[key]);
+	return [
+		...differing(before.settings, now.settings),
+		...(before.setupScript === now.setupScript ? [] : ["the setup script"]),
+		...differing(before.skills, now.skills).map((name) => `skill ${name}`),
+	];
 }
 
 function isAlive(pid: number): boolean {
