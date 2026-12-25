@@ -29,6 +29,7 @@ pi-boat — what changed for them, not how it was implemented internally.
 - `.pi/boat.json` and `<agentDir>/boat.json` set the machine size, lease, round trip limit, setup script, uploaded
   skills and blocked tools.
 - `/boat status`, which never starts or resumes a VM, and `/boat retry`.
+- Without a UI (`pi -p`), the progress of preparing the VM is written to stderr.
 - `/boat deliver` brings the commits made in the VM to `boat/<branch>`. It shows them first, with their complete
   messages and diffs on request, re-creates them under your git identity, signs them as your git config says and
   verifies each one. With `commit.gpgsign=false` and a key configured, it asks. It never merges or pushes, and

@@ -82,6 +82,8 @@ export class BoatSession {
 	#stopLease: (() => void) | undefined;
 	#ownedRepo: string | undefined;
 	#prepares = false;
+	/** Progress lines written to stderr, so that a step that repeats is written once. */
+	readonly #written = new Set<string>();
 	/** Commands of the VM the user and the agent were told about. */
 	readonly #told = new Set<string>();
 	/** Ended ones among them that no request to the model has carried yet. */
@@ -100,6 +102,7 @@ export class BoatSession {
 		this.#precondition = precondition;
 		this.#abort = new AbortController();
 		this.#state = { kind: "preparing" };
+		this.#written.clear();
 		const signal = this.#abort.signal;
 		this.#prepared = this.#prepare(signal).catch((error: Error) => {
 			// Tool results and dialogs show the reason, and it can carry what the VM or the project's files said.
@@ -283,10 +286,10 @@ export class BoatSession {
 	}
 
 	async #prepare(signal: AbortSignal): Promise<void> {
-		this.#status("boat: preparing");
 		const root = await repoRoot(this.#ctx.cwd);
 		const owner = root === undefined ? undefined : OWNERS.get(root);
 		this.#prepares = !this.#connectOnly && (owner === undefined || owner === this.sessionId);
+		this.#status("boat: preparing");
 		if (!this.#prepares) {
 			await this.#connect(root);
 			return;
@@ -520,7 +523,13 @@ export class BoatSession {
 	}
 
 	#status(text: string): void {
-		if (!this.#abort.signal.aborted) this.#ctx.ui.setStatus("boat", printable(text));
+		if (this.#abort.signal.aborted) return;
+		const shown = printable(text);
+		this.#ctx.ui.setStatus("boat", shown);
+		// Without a UI there is no footer to show the progress of a preparation in.
+		if (this.#ctx.hasUI || !this.#prepares || this.#written.has(shown)) return;
+		this.#written.add(shown);
+		process.stderr.write(`${shown}\n`);
 	}
 
 	#say(text: string, level: "warning" | "error"): void {

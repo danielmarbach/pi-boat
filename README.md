@@ -85,7 +85,7 @@ notices, tells you, and sends it anyway.
 7. It uploads your current branch, and the tags merged into it, as a git bundle.
 8. It uploads the selected skills and runs your setup script.
 
-Tools wait until this is done. The footer shows the progress. If it fails, the tools stay blocked and
+Tools wait until this is done. The footer shows the progress; without a UI it is written to stderr. If it fails, the tools stay blocked and
 `/boat retry` tries again.
 
 The next time you start in this repository, pi-boat uses the same VM. A stopped VM is resumed. New commits of yours are

@@ -54,6 +54,39 @@ describe("approval", () => {
 		assert.equal(boatCalls(world, "new").length, 1);
 	});
 
+	test("without a UI, preparation is written to stderr, each step once, and nothing to stdout", async () => {
+		const prompt = script(["bash", { command: "true" }]);
+		const steps = /^boat: preparing\nboat: connecting to bx_test0001\nboat: uploading the code\nboat: bx_test0001\n$/;
+		const result = await world.print(["--boat", "--boat-yes", "-p", prompt]);
+		assert.equal(result.stdout, "done\n");
+		assert.match(result.stderr.split("\n").filter((line) => line.startsWith("boat: ")).join("\n") + "\n", steps);
+
+		const state = (value: string) =>
+			world.boat.update((boat) => {
+				(boat.sandboxes["bx_test0001"] as { state: string }).state = value;
+			});
+		state("starting");
+		const polls = () => boatCalls(world, "info").length;
+		const before = polls();
+		const waiting = world.print(["--boat", "--boat-yes", "-p", prompt]);
+		while (polls() < before + 3) await delay(100);
+		state("ready");
+		const lines = (await waiting).stderr.split("\n").filter((line) => line.startsWith("boat: waiting"));
+		assert.deepEqual(lines, ["boat: waiting for bx_test0001 (starting)"]);
+
+		// A pi that only connects stays silent.
+		world.env.PI_SUBAGENT_CHILD = "1";
+		const child = await world.print(["--boat", "-p", prompt]);
+		delete world.env.PI_SUBAGENT_CHILD;
+		assert.equal(child.code, 0, child.stderr);
+		assert.doesNotMatch(child.stderr, /boat: /);
+
+		const rpc = world.pi();
+		await run(rpc, "true");
+		assert.doesNotMatch(rpc.stderr, /boat: /);
+		await rpc.close();
+	});
+
 	test("a prompt after --boat is submitted, not lost, also when pi -p would end at once", async () => {
 		const prompt = script(["bash", { command: "echo swallowed >> sentinel.txt" }]);
 		const result = await world.print(["--boat-yes", "-p", "--boat", prompt]);
