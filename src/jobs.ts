@@ -111,6 +111,8 @@ export interface LeftoverJob {
 	/** How it stands, in words. */
 	how: string;
 	logPath: string;
+	/** This session runs it and hears of its end from the command itself. */
+	followed?: true;
 }
 
 const SHOWN_CHARS = 500;
@@ -363,8 +365,7 @@ export class JobClient {
 			// Its end arrived while the VM was asked.
 			if (this.#ledger.unacknowledged.has(job.id)) return [];
 			if (!followed.has(job.id)) return [job];
-			// This session hears about what it follows from the command itself.
-			return job.state === "lost" ? [] : [{ ...job, state: "running" as const, how: "running" }];
+			return job.state === "lost" ? [] : [{ ...job, state: "running" as const, how: "running", followed: true as const }];
 		});
 	}
 

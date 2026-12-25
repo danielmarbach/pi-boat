@@ -98,9 +98,11 @@ describe("approvals", () => {
 		try {
 			assert.equal(await readApproval(agentDir, "/repo"), undefined);
 			await mkdir(path.join(agentDir, "boat"), { recursive: true });
-			await writeFile(path.join(agentDir, "boat", "approvals.json"), JSON.stringify({ "/old": "abc", "/odd": null }));
+			await writeFile(path.join(agentDir, "boat", "approvals.json"), JSON.stringify({ "/old": "abc", "/odd": null, "/number": 5, "/broken": { hash: "x", parts: { settings: null } } }));
 			assert.deepEqual(await readApproval(agentDir, "/old"), { hash: "abc" });
 			assert.equal(await readApproval(agentDir, "/odd"), undefined);
+			assert.equal(await readApproval(agentDir, "/number"), undefined);
+			assert.deepEqual(await readApproval(agentDir, "/broken"), { hash: "x" });
 			const parts = { settings: { machine: '"small"' }, setupScript: "s", skills: {} };
 			await storeApproval(agentDir, "/repo", { hash: "def", parts });
 			assert.deepEqual(await readApproval(agentDir, "/repo"), { hash: "def", parts });

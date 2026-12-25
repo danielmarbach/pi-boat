@@ -81,10 +81,17 @@ export interface Approval {
 	parts?: ApprovedParts;
 }
 
+const isObject = (value: unknown) => typeof value === "object" && value !== null;
+
+const isParts = (parts: ApprovedParts | undefined): parts is ApprovedParts =>
+	isObject(parts) && isObject(parts?.settings) && isObject(parts?.skills) && typeof parts?.setupScript === "string";
+
 export async function readApproval(agentDir: string, repoPath: string): Promise<Approval | undefined> {
-	const approvals = (await readJson(approvalsFile(agentDir))) as Record<string, string | Approval> | undefined;
+	const approvals = (await readJson(approvalsFile(agentDir))) as Record<string, string | Partial<Approval> | null> | undefined;
 	const entry = approvals?.[repoPath];
-	return typeof entry === "string" ? { hash: entry } : (entry ?? undefined);
+	if (typeof entry === "string") return { hash: entry };
+	if (typeof entry?.hash !== "string") return undefined;
+	return isParts(entry.parts) ? { hash: entry.hash, parts: entry.parts } : { hash: entry.hash };
 }
 
 export async function storeApproval(agentDir: string, repoPath: string, approval: Required<Approval>): Promise<void> {

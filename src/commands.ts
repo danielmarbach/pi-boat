@@ -29,7 +29,7 @@ export function say(ctx: ExtensionContext, text: string, level: "info" | "warnin
 export function refuse(ctx: ExtensionContext, text: string): void {
 	say(ctx, text, "error");
 	// pi keeps this: it sets an exit code of its own only when the model's reply failed.
-	if (ctx.mode === "print") process.exitCode = 1;
+	if (ctx.mode === "print" || ctx.mode === "json") process.exitCode = 1;
 }
 
 const commits = (count: number) => (count === 1 ? "1 commit" : `${count} commits`);

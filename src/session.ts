@@ -36,6 +36,17 @@ export interface LiveVm {
 	binding: Binding;
 }
 
+interface CustomMessage {
+	customType?: string;
+	details?: unknown;
+}
+
+const jobKey = (job: LeftoverJob) => `${job.id} ${job.how}`;
+
+/** What such a message said about which command. */
+const toldJobs = (message: CustomMessage): string[] =>
+	message.customType === LEFTOVERS_MESSAGE ? ((message.details as { jobs?: string[] } | undefined)?.jobs ?? []) : [];
+
 type State = { kind: "preparing" } | ({ kind: "ready" } & LiveVm) | { kind: "failed"; reason: string };
 
 // Why a pi that nobody meant to be a child only connects: it inherited the variable.
@@ -86,7 +97,7 @@ export class BoatSession {
 	readonly #written = new Set<string>();
 	/** Commands of the VM the user and the agent were told about. */
 	readonly #told = new Set<string>();
-	/** Ended ones among them that no request to the model has carried yet. */
+	/** `jobKey` of the ended ones among them that no request to the model has carried yet. */
 	readonly #unread = new Set<string>();
 
 	constructor(pi: ExtensionAPI, ctx: ExtensionContext, options: { connectOnly: boolean; inheritedChild?: boolean }) {
@@ -218,16 +229,13 @@ export class BoatSession {
 	}
 
 	/** A request to the model carries these messages: the ends of commands they report count as read. */
-	requested(messages: readonly { role: string; customType?: string; details?: unknown }[]): void {
+	requested(messages: readonly object[]): void {
 		const live = this.live();
 		if (!live || this.#unread.size === 0) return;
 		const read = messages
-			.flatMap((message) =>
-				message.role === "custom" && message.customType === LEFTOVERS_MESSAGE
-					? ((message.details as { ids?: string[] } | undefined)?.ids ?? [])
-					: [],
-			)
-			.filter((id) => this.#unread.delete(id));
+			.flatMap(toldJobs)
+			.filter((key) => this.#unread.delete(key))
+			.map((key) => key.split(" ", 1)[0]!);
 		if (read.length > 0) void live.link.jobs.acknowledge(read).catch(() => {});
 	}
 
@@ -324,22 +332,29 @@ export class BoatSession {
 			if (!signal.aborted) this.#say(`pi-boat: the commands in the VM could not be listed: ${(error as Error).message}`, "warning");
 			return;
 		}
-		const news = jobs.filter((job) => !this.#told.has(job.id));
+		const news = jobs.filter((job) => !job.followed && !this.#told.has(job.id));
 		if (news.length === 0 || signal.aborted) return;
 		const shown = news.slice(0, LISTED_LEFTOVERS);
 		for (const job of shown) {
 			this.#told.add(job.id);
-			if (job.state !== "running") this.#unread.add(job.id);
+			if (job.state !== "running") this.#unread.add(jobKey(job));
 		}
-		const text = [
-			"pi-boat: commands of an earlier or another session in this VM that still run, or whose end pi-boat has no record of having passed on:",
-			...leftoverLines(news),
-		].join("\n");
-		this.#say(text, "warning");
+		const text = (listed: readonly LeftoverJob[]) =>
+			[
+				"pi-boat: commands from an earlier or another session in this VM, or cut off by /boat retry, that still run or whose end pi-boat has no record of having passed on:",
+				...leftoverLines(listed),
+			].join("\n");
+		this.#say(text(news), "warning");
+		// A continued session still holds what an earlier start told the agent.
+		const known = new Set(
+			this.#ctx.sessionManager.getBranch().flatMap((entry) => (entry.type === "custom_message" ? toldJobs(entry) : [])),
+		);
+		const untold = shown.filter((job) => !known.has(jobKey(job)));
+		if (untold.length === 0) return;
 		this.#pi.sendMessage(
-			{ customType: LEFTOVERS_MESSAGE, content: printable(text), display: false, details: { ids: shown.map((job) => job.id) } },
-			// Waits for the next request and never starts a turn.
-			{ triggerTurn: false },
+			{ customType: LEFTOVERS_MESSAGE, content: printable(text(untold)), display: false, details: { jobs: untold.map(jobKey) } },
+			// Neither starts a turn. While idle, nothing is written to the session before a prompt carries it.
+			this.#ctx.isIdle() ? { deliverAs: "nextTurn" } : { triggerTurn: false },
 		);
 	}
 
@@ -497,7 +512,7 @@ export class BoatSession {
 		};
 		const record = await readRecord(this.agentDir, repo.root);
 		const summary = [
-			`VM: ${record ? `${record.vmId} exists and is used again` : "none yet"}`,
+			`VM: ${record ? `${record.vmId} is recorded and is used again if boat still has it` : "none yet"}`,
 			`Why it asks: ${whyAsked(previous?.parts, parts, previous !== undefined, record !== undefined)}`,
 			`Repository: ${repo.root}, branch ${repo.branch}`,
 			`Remote: ${repo.remoteUrl ?? "none"}`,

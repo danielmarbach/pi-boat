@@ -168,7 +168,7 @@ describe("the approval dialog", () => {
 		await yes.close();
 		assert.match(
 			(await asked()) ?? "",
-			/VM: bx_test0001 exists and is used again\nWhy it asks: first interactive approval, although a VM exists \(an earlier start with --boat-yes\)\n/,
+			/VM: bx_test0001 is recorded and is used again if boat still has it\nWhy it asks: first interactive approval, although a VM exists \(an earlier start with --boat-yes\)\n/,
 		);
 		assert.equal(await asked(), undefined);
 
@@ -185,7 +185,7 @@ describe("the approval dialog", () => {
 		world.write(file, JSON.stringify({ [world.repo]: approvals[world.repo]?.hash }));
 		assert.equal(await asked(), undefined);
 		userConfig(world, { machine: "large" });
-		assert.match((await asked()) ?? "", /exists and is used again\nWhy it asks: something changed since your last approval\nRepository/);
+		assert.match((await asked()) ?? "", /is used again if boat still has it\nWhy it asks: something changed since your last approval\nRepository/);
 	});
 });
 
@@ -258,7 +258,7 @@ describe("/boat status", () => {
 		await run(pi, "true");
 		stopVm(world);
 		await pi.prompt("/boat status");
-		assert.match(notifications(pi).at(-1) ?? "", /VM bx_test0001: stopped[\s\S]*not running, so its commits were not collected/);
+		assert.match(notifications(pi).at(-1) ?? "", /VM bx_test0001: boat reports it as stopped\n[\s\S]*does not report the VM as running, so its commits were not collected/);
 		assert.deepEqual(boatCalls(world, "resume"), []);
 		await pi.close();
 		assert.deepEqual(boatCalls(world, "resume"), []);
@@ -421,7 +421,7 @@ describe("a command that refuses without a UI", () => {
 		await world.close();
 	});
 
-	test("fails a print run, and only that", async () => {
+	test("fails a print run", async () => {
 		const boat = ["--boat", "--boat-yes", "-p"];
 		assert.equal((await world.print([...boat, script(["bash", { command: "echo dirty > uncommitted" }])])).code, 0);
 		for (const [command, said] of [
@@ -433,7 +433,7 @@ describe("a command that refuses without a UI", () => {
 			assert.equal(refused.code, 1, command);
 			const json = await world.print(["--mode", "json", ...boat, command]);
 			assert.match(json.stderr, said);
-			assert.equal(json.code, 0, command);
+			assert.equal(json.code, 1, command);
 		}
 		assert.equal((await world.print([...boat, "/boat status"])).code, 0);
 		assert.equal(world.inVm("cat uncommitted"), "dirty\n");
@@ -449,7 +449,7 @@ describe("commands that outlive pi", () => {
 		await world.close();
 	});
 
-	const about = "of an earlier or another session";
+	const about = "from an earlier or another session";
 	const told = (pi: PiRpc) => notifications(pi).filter((message) => message.includes(about));
 	const untilTold = (pi: PiRpc) => pi.waitFor((event) => event.method === "notify" && String(event.message).includes(about));
 	const started = (pi: PiRpc) => pi.events.filter((event) => event.type === "agent_start").length;
@@ -491,7 +491,8 @@ describe("commands that outlive pi", () => {
 		const fourth = world.pi(["--boat", "--continue"]);
 		await untilTold(fourth);
 		await fourth.prompt("what happened?");
-		assert.match(lastRequest(), /of an earlier or another session[^"]*ended with exit code 0: echo up > up;/);
+		assert.equal(lastRequest().split(about).length - 1, 1);
+		assert.match(lastRequest(), /from an earlier or another session[^"]*ended with exit code 0: echo up > up;/);
 		await until(() => world.inVm("ls ~/.pi-boat/jobs/*/read 2>/dev/null | wc -l").trim() === "2", "the end to be marked as read");
 		assert.doesNotMatch(await status(fourth), /echo up|log:/);
 		await fourth.close();
@@ -515,6 +516,41 @@ describe("commands that outlive pi", () => {
 		assert.deepEqual(told(fifth), []);
 		assert.doesNotMatch(notifications(fifth).at(-1) ?? "", /log:/);
 		await fifth.close();
+	});
+
+	test("are told of when /boat retry cut the session off from its own", async () => {
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "true");
+		await pi.send({ type: "prompt", message: script(["bash", { command: "while [ ! -e cut ]; do sleep 0.2; done" }]) });
+		await until(() => world.vm.container.processes("while [ ! -e cut ]").length > 0, "the command to start");
+		await pi.prompt("/boat retry");
+		assert.match(told(pi)[0] ?? "", /cut off by \/boat retry.*\n {2}running: while \[ ! -e cut \]/);
+		world.inVm("touch cut");
+		await until(() => world.vm.container.processes("while [ ! -e cut ]").length === 0, "the command to end");
+		await pi.close();
+	});
+
+	test("are told to the agent once while they stay as they are", async () => {
+		const first = world.pi(["--boat", "--boat-yes"]);
+		await run(first, "true");
+		await first.send({ type: "prompt", message: script(["bash", { command: "echo on > on; while [ ! -e off ]; do sleep 0.2; done" }]) });
+		await until(() => world.inVm("cat on 2>/dev/null || true") === "on\n", "the command to start");
+		await first.kill();
+		for (const start of ["second", "third"]) {
+			const pi = world.pi(["--boat", "--continue"]);
+			await untilTold(pi);
+			await run(pi, "true");
+			assert.equal(lastRequest().split("running: echo on > on").length - 1, 1, start);
+			await pi.close();
+		}
+		world.inVm("touch off");
+		await until(() => world.vm.container.processes("while [ ! -e off ]").length === 0, "the command to end");
+		const last = world.pi(["--boat", "--continue"]);
+		await untilTold(last);
+		await run(last, "true");
+		assert.match(lastRequest(), /ended with exit code 0: echo on > on;/);
+		assert.doesNotMatch(await status(last), /echo on > on/);
+		await last.close();
 	});
 
 	test("a setup script that failed is not one of them", async () => {
