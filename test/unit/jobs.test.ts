@@ -102,6 +102,21 @@ describe("the VM's list of leftover commands", () => {
 		assert.equal(lines.at(-1), "  and 3 more");
 	});
 
+	test("is told that the session heard of a job's loss", async () => {
+		const ledger = jobLedger();
+		const vm: JobVm = {
+			run: async (program) => {
+				program.onStderr(Buffer.from(line({ boat: "lost", why: "gone" })));
+				return 0;
+			},
+			problem: async () => undefined,
+			bootId: () => undefined,
+		};
+		await assert.rejects(run(new JobClient(vm, { ledger })), /The job is lost/);
+		assert.equal(ledger.unacknowledged.size, 1);
+		assert.equal(ledger.following.size, 0);
+	});
+
 	test("lists what this session follows as running, and never as ended or lost", async () => {
 		const ledger = jobLedger();
 		ledger.following.add(id);

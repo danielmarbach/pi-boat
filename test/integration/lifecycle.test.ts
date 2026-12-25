@@ -370,6 +370,12 @@ describe("commands that outlive pi", () => {
 		world.inVm("touch again");
 		await fifth.waitFor((event) => event.type === "agent_settled", settled);
 		assert.doesNotMatch(await status(fifth), /log:/);
+
+		// A reconnect doesn't forget what arrived.
+		await run(fifth, "echo received");
+		await fifth.prompt("/boat retry");
+		assert.deepEqual(told(fifth), []);
+		assert.doesNotMatch(notifications(fifth).at(-1) ?? "", /log:/);
 		await fifth.close();
 	});
 
