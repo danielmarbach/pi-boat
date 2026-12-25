@@ -39,7 +39,8 @@ pi-boat — what changed for them, not how it was implemented internally.
   `boat/<branch>` has that your branch doesn't, and how many of your commits are not uploaded yet.
 - `/boat rm` deletes the VM. It asks first when something would be lost: running commands, uncommitted files, other
   branches, a detached `HEAD`, stashes, undelivered commits, or a VM, or its running commands, that it can't check.
-  It forgets the VM only after boat confirms that it is gone.
+  It forgets the VM only after boat confirms that it is gone. A `pi -p` run exits with 1 when `/boat rm` or
+  `/boat deliver` refuses because it would need to ask.
 - A boat session stays one when resumed without `--boat`, and so do the sessions started from it with `/new` or
   fork.
 - `pi --boat "prompt"` sends the prompt, although pi reads it as the value of `--boat` and drops it.

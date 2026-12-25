@@ -25,6 +25,13 @@ export function say(ctx: ExtensionContext, text: string, level: "info" | "warnin
 	else process.stderr.write(`${shown}\n`);
 }
 
+/** Refuse what needs an answer where nobody can give one; a print run fails with it. */
+export function refuse(ctx: ExtensionContext, text: string): void {
+	say(ctx, text, "error");
+	// pi keeps this: it sets an exit code of its own only when the model's reply failed.
+	if (ctx.mode === "print") process.exitCode = 1;
+}
+
 const commits = (count: number) => (count === 1 ? "1 commit" : `${count} commits`);
 
 /** Collect, and count what is not delivered yet. */
@@ -99,7 +106,7 @@ const UNSIGNED = "Deliver unsigned";
  */
 export async function deliver(session: BoatSession, ctx: ExtensionContext): Promise<void> {
 	if (!ctx.hasUI) {
-		say(ctx, "pi-boat: /boat deliver asks before it signs anything, so it needs pi's UI", "error");
+		refuse(ctx, "pi-boat: /boat deliver asks before it signs anything, so it needs pi's UI");
 		return;
 	}
 	await session.withVm(async ({ link, binding }) => {
@@ -165,7 +172,8 @@ export async function deliver(session: BoatSession, ctx: ExtensionContext): Prom
 			const notForwarded = (why: string) => say(ctx, `${branch} was not fast-forwarded: ${why}. Merge ${target} when you are ready.`, "warning");
 			const blocker = await fastForwardBlocker(root, branch, tip);
 			if (blocker) return notForwarded(blocker);
-			const note = risky.length > 0 ? `It changes ${risky.length === 1 ? risky[0] : `${risky.length} files`} listed above.` : "";
+			const changes = risky.length > 0 ? ` It changes ${risky.length === 1 ? risky[0] : `${risky.length} files`} listed above.` : "";
+			const note = `${branch} gets the ${commits(range.length)}.${changes}`;
 			if (!(await ctx.ui.confirm(`Fast-forward ${branch} to ${target}?`, note))) return;
 			// The checkout can have changed while the question was open.
 			const blocked = await session.locked(root, async () => {

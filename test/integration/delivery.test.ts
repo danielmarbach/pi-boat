@@ -237,6 +237,7 @@ describe("what /boat status says about the branches", () => {
 		await work(pi, "one");
 		pi.confirm = false;
 		await deliver(pi);
+		assert.equal(pi.ui.find((request) => request.method === "confirm")?.message, "main gets the 1 commit.");
 		assert.match(await status(pi), /No commits waiting for delivery\nboat\/main has 1 commit that main does not have: git merge boat\/main/);
 		world.git("merge", "-q", "--ff-only", "boat/main");
 		assert.doesNotMatch(await status(pi), /does not have/);

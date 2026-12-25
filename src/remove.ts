@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { boatDir, isBinding, removeRecord } from "./binding.ts";
 import { BoatGoneError } from "./boat-cli.ts";
-import { say } from "./commands.ts";
+import { refuse, say } from "./commands.ts";
 import { printable, tipRef } from "./commits.ts";
 import { collectedUndelivered, removeMap } from "./deliver.ts";
 import { git } from "./repo.ts";
@@ -134,7 +134,7 @@ export async function remove(session: BoatSession, ctx: ExtensionContext): Promi
 	if (exists && losses.length > 0) {
 		const lost = losses.join("\n");
 		if (!ctx.hasUI) {
-			say(ctx, `pi-boat: VM ${vmId} was not removed, this would be lost:\n${lost}\nRun /boat rm in pi to confirm it.`, "error");
+			refuse(ctx, `pi-boat: VM ${vmId} was not removed, this would be lost:\n${lost}\nRun /boat rm in pi to confirm it.`);
 			return;
 		}
 		const choice = await ctx.ui.select(`Remove VM ${vmId}? This would be lost:\n${lost}`, ["Keep the VM", "Remove the VM"]);

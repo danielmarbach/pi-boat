@@ -412,6 +412,34 @@ describe("a VM that boat reports as stopped although it still runs", () => {
 	});
 });
 
+describe("a command that refuses without a UI", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start();
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("fails a print run, and only that", async () => {
+		const boat = ["--boat", "--boat-yes", "-p"];
+		assert.equal((await world.print([...boat, script(["bash", { command: "echo dirty > uncommitted" }])])).code, 0);
+		for (const [command, said] of [
+			["/boat rm", /was not removed/],
+			["/boat deliver", /needs pi's UI/],
+		] as const) {
+			const refused = await world.print([...boat, command]);
+			assert.match(refused.stderr, said);
+			assert.equal(refused.code, 1, command);
+			const json = await world.print(["--mode", "json", ...boat, command]);
+			assert.match(json.stderr, said);
+			assert.equal(json.code, 0, command);
+		}
+		assert.equal((await world.print([...boat, "/boat status"])).code, 0);
+		assert.equal(world.inVm("cat uncommitted"), "dirty\n");
+	});
+});
+
 describe("commands that outlive pi", () => {
 	let world: World;
 	before(async () => {

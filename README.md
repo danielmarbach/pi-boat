@@ -226,7 +226,7 @@ session ends, and when you run `/boat status` (only from a running VM), `/boat d
 5. Offers to fast-forward your branch, if it is checked out, clean and has no commits of its own.
 
 It never merges and never pushes. The delivered commits have other hashes than the ones in the VM. It asks before it
-signs, so it needs pi's UI; it doesn't work with `pi -p`.
+signs, so it needs pi's UI; it doesn't work with `pi -p`, which then exits with a failure.
 
 After a fast-forward, the VM's branch moves to the delivered commits, so the agent can go on. Uncommitted changes in the
 VM stay. If you don't fast-forward, take `boat/<branch>` later with `git merge`. At the next start, pi-boat sees that
@@ -374,7 +374,8 @@ shows your limits and what is left.
 `/boat rm` asks first, with keeping the VM preselected, when something would be lost: running commands, uncommitted files, commits on other branches or
 on a detached HEAD, stashes, commits you didn't deliver, or a VM it can't check, also when only the running commands
 can't be listed. A stopped VM is resumed for the check.
-Ignored files and files outside the repository are not listed. Without a UI it only deletes a VM with nothing to lose.
+Ignored files and files outside the repository are not listed. Without a UI it only deletes a VM with nothing to lose;
+otherwise `pi -p` exits with a failure.
 It forgets the VM only after boat confirms it is gone. Commits you didn't deliver stay in `refs/boat/<vm id>/tip`.
 
 ## Troubleshooting
