@@ -170,6 +170,10 @@ bash /tmp/dotnet-install.sh --jsonfile global.json --install-dir "$DOTNET_ROOT"
 bash /tmp/dotnet-install.sh --channel 8.0 --runtime dotnet --install-dir "$DOTNET_ROOT"
 # Each command of the agent is a new shell, so put dotnet on every PATH.
 sudo ln -sf "$DOTNET_ROOT/dotnet" /usr/local/bin/dotnet
+# A built program, such as a test host, doesn't look on the PATH but where the machine registers .NET.
+case "$(uname -m)" in aarch64) arch=arm64 ;; *) arch=x64 ;; esac
+sudo mkdir -p /etc/dotnet
+echo "$DOTNET_ROOT" | sudo tee "/etc/dotnet/install_location_$arch" >/dev/null
 
 # TypeScript. Node is already on boat's image.
 if [ -f package-lock.json ]; then npm ci; fi
