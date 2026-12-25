@@ -299,7 +299,7 @@ export class JobClient {
 				if (!(error instanceof VmConnectionError) && !cancel?.aborted) throw error;
 				const problem = await this.#problem(cancel ?? signal);
 				if (cancel && (problem || cancel.aborted)) throw unconfirmed(problem?.message ?? "the VM can't be reached");
-				if (!cancel && problem) throw new VmUnavailableError(problem);
+				if (!cancel && problem) throw new VmUnavailableError(problem.kind === "stopped" ? stillRunning(problem) : problem);
 				reconnecting = true;
 				request.onStatus?.(`reconnecting: ${error instanceof Error ? error.message : String(error)}`);
 				await delay(this.#options.retryDelayMs(attempt++), undefined, { signal: cancel ?? signal }).catch(() => {});
@@ -436,6 +436,12 @@ export class JobClient {
 		if (code !== 0) throw new Error(`Cannot install the job supervisor in the VM: ${diagnostics.trim()}`);
 	}
 }
+
+/** boat can report a VM as stopped while the command still runs in it. */
+const stillRunning = (problem: VmProblem): VmProblem => ({
+	...problem,
+	message: `${problem.message}, as boat reports it. The command may still be running there: don't rely on its work. Run /boat retry.`,
+});
 
 function unconfirmed(why: string): CancelUnconfirmedError {
 	return new CancelUnconfirmedError(`Cancellation is unconfirmed, the command may still be running: ${why}`);

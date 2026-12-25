@@ -302,6 +302,30 @@ describe("a new VM that is far away", () => {
 	});
 });
 
+describe("a VM that boat reports as stopped although it still runs", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start();
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("is reported as that, with what it means", async () => {
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "true");
+		world.boat.update((state) => {
+			(state.sandboxes[world.vm.id] as { state: string }).state = "stopped";
+		});
+		await pi.prompt("/boat");
+		assert.match(
+			notifications(pi).at(-1) ?? "",
+			/VM bx_test0001: boat reports it as stopped\nCommands may still run in it for a while; don't rely on what they do\.[^]*boat does not report the VM as running/,
+		);
+		await pi.close();
+	});
+});
+
 describe("commands that outlive pi", () => {
 	let world: World;
 	before(async () => {

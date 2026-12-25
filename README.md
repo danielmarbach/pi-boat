@@ -396,6 +396,7 @@ It forgets the VM only after boat confirms it is gone. Commits you didn't delive
 | `boat ... could not be run` | Install the `boat` CLI and put it on your `PATH` |
 | `No boat VM has been prepared for ... This pi was started from a pi-subagents child (PI_SUBAGENT_CHILD=1)` | Start `pi --boat` from a normal terminal, or with `env -u PI_SUBAGENT_CHILD`. A pi with this variable only uses a VM that another session prepared |
 | `VM bx_... is stopped. Run /boat retry.` | `/boat retry` resumes it |
+| `VM bx_... is stopped, as boat reports it. The command may still be running there` | boat can report this before the machine is down. Don't rely on what the command did; `/boat retry`, then check |
 | `boat does not know the VM ... of this repository` | It was deleted, or boat is signed in to another account. In the second case the old VM still exists there: delete it with `boat delete <id>` from that account. Commits you didn't deliver stay in the ref the message names |
 | `Nothing is uploaded to VM ...` | boat reports monitoring on, or a VM others in your organization can use. `/boat rm`, then check your boat settings |
 | `The job is lost: ... It was not started again.` | The VM restarted or the command's supervisor died. Check what the command did before you run it again |
@@ -416,6 +417,8 @@ It forgets the VM only after boat confirms it is gone. Commits you didn't delive
 
 - One VM and one branch per repository. Two pi processes in the same repository share the VM's checkout.
 - Submodules and Git LFS objects are not uploaded. Tags added later to commits that are already uploaded aren't either.
+- After `boat stop`, boat can report a VM as stopped while commands still run in it for a while. Don't rely on their
+  work.
 - Cancel and timeout stop the command and its child processes. Work it handed to a service, such as a Docker container,
   keeps running. Processes left in the background after a command ends keep running; their output is dropped.
 - Output beyond 50 MB of one command is dropped, and the command keeps running. What else the VM answers, such as a

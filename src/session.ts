@@ -12,7 +12,7 @@ import {
 	withRepoLock,
 	writeRecord,
 } from "./binding.ts";
-import { BoatCli } from "./boat-cli.ts";
+import { BoatCli, STOPPED_STATES } from "./boat-cli.ts";
 import { printable } from "./commits.ts";
 import { type BoatConfig, DEFAULT_EXCLUDE, type LoadedConfig, loadConfig, matchesGlob } from "./config.ts";
 import type { LeftoverJob } from "./jobs.ts";
@@ -230,7 +230,10 @@ export class BoatSession {
 			(error: Error) => `unknown (${error.message})`,
 		);
 		return [
-			`VM ${binding.vmId}: ${vm}`,
+			// boat can say so while the machine still runs.
+			...(STOPPED_STATES.has(vm)
+				? [`VM ${binding.vmId}: boat reports it as ${vm}`, "Commands may still run in it for a while; don't rely on what they do."]
+				: [`VM ${binding.vmId}: ${vm}`]),
 			`SSH ${binding.endpoint.host}:${binding.endpoint.port}`,
 			`Branch ${binding.branch}, uploaded up to ${binding.baseCommit.slice(0, 12)}`,
 			`Lease ${binding.leaseMinutes} minutes, renewed while pi runs`,

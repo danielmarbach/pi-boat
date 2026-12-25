@@ -45,4 +45,6 @@ pi-boat — what changed for them, not how it was implemented internally.
 - With `pi-subagents`, children run in the same VM. Launch options and subagent tools that would run commands or
   write files on your machine are blocked.
 - A pi that has `PI_SUBAGENT_CHILD=1` in its environment only uses a VM that another session prepared, and says so.
+- When boat reports a VM as stopped, `/boat status` and the error of a followed command say that commands may still
+  be running in it.
 - Requires pi 1.11.0 or newer.

@@ -45,7 +45,7 @@ export async function statusReport(session: BoatSession): Promise<string> {
 	const text = await session.status();
 	if (!session.live()) return text;
 	const vm = await session.runningVm();
-	if (!vm) return `${text}\nThe VM is not running, so its commits were not collected; /boat deliver resumes it.`;
+	if (!vm) return `${text}\nboat does not report the VM as running, so its commits were not collected; /boat deliver resumes it.`;
 	const open = await collectOpen(session, vm).then(
 		(count) => (count > 0 ? waiting(count) : "No commits waiting for delivery"),
 		(error: Error) => `The VM's commits could not be collected: ${error.message}`,

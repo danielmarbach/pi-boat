@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { boundedOutput, JobClient, jobLedger, type JobVm, OutputLimitError } from "../../src/jobs.ts";
+import { boundedOutput, JobClient, jobLedger, type JobVm, OutputLimitError, VmConnectionError } from "../../src/jobs.ts";
 import { leftoverLines } from "../../src/leftovers.ts";
 
 /** A VM whose supervisor writes `stderr` and exits; `thrown` is what its callback threw, which would crash pi. */
@@ -51,6 +51,19 @@ describe("what the supervisor says", () => {
 		assert.equal((await run(client)).logPath, "x<U+001B>]52;c;eA==<U+0007>");
 		const lost = vmSaying(line({ boat: "lost", why: hostile }));
 		await assert.rejects(run(lost.client), { message: /x<U\+001B>\]52/ });
+	});
+});
+
+describe("a VM that boat reports as stopped", () => {
+	test("may still run the command that was being followed", async () => {
+		const vm: JobVm = {
+			run: async () => {
+				throw new VmConnectionError("connection closed");
+			},
+			problem: async () => ({ kind: "stopped", message: "VM bx_x is stopped" }),
+			bootId: () => undefined,
+		};
+		await assert.rejects(run(new JobClient(vm)), { message: /^VM bx_x is stopped, as boat reports it\. The command may still be running there/ });
 	});
 });
 

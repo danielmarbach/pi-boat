@@ -228,7 +228,7 @@ function sandbox(data: Json): Sandbox {
 }
 
 // boat's API says "archived" where its CLI says "stopped".
-const STOPPED_STATES = new Set(["archiving", "archived", "stopping", "stopped"]);
+export const STOPPED_STATES = new Set(["archiving", "archived", "stopping", "stopped"]);
 
 /** Why VM `id` can't be used, when `boat info` says so for certain. */
 export async function vmProblem(cli: BoatCli, id: string, signal?: AbortSignal): Promise<VmProblem | undefined> {
