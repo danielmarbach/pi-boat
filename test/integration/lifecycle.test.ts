@@ -382,10 +382,11 @@ describe("commands that outlive pi", () => {
 	test("a setup script that failed is not one of them", async () => {
 		world.commit({ ".pi/boat.json": JSON.stringify({ setup: "setup.sh" }), "setup.sh": "exit 1\n" });
 		world.inVm("rm -rf up go again");
-		const pi = world.pi(["--boat", "--boat-yes"]);
-		assert.match((await run(pi, "true")).text, /setup\.sh failed/);
+		const failing = world.pi(["--boat", "--boat-yes"]);
+		assert.match((await run(failing, "true")).text, /setup\.sh failed/);
+		await failing.close();
 		world.commit({ "setup.sh": "true\n" });
-		await pi.prompt("/boat retry");
+		const pi = world.pi(["--boat", "--boat-yes"]);
 		assert.equal((await run(pi, "echo ok")).text, "ok\n");
 		assert.deepEqual(told(pi), []);
 		await pi.close();
