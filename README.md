@@ -337,6 +337,10 @@ Known holes:
 
 ## With MCP servers, search packages and skills
 
+**Extensions that set a timeout.** Another extension can put a default timeout on the agent's `bash` calls, and then
+pi-boat stops the command in the VM when it passes. For a long command, ask the agent for an explicit `timeout`, or run
+it yourself with `!`.
+
 **MCP servers** run on your machine, as always. Their tools work in a boat session unless you `exclude` them. A server
 that reads your files reads your local files, not the VM's.
 
@@ -363,7 +367,7 @@ shows your limits and what is left.
 - Quitting pi does not stop the VM. It stops when the lease runs out.
 - To stop it now: `boat stop <id>` (the id is in `/boat status`). The next start resumes it.
 - To delete it: `/boat rm`. There is one VM per repository, so do this in each repository you are done with.
-- `boat list` shows your VMs.
+- `boat list --all` shows your VMs. Without `--all`, stopped ones are missing.
 
 `/boat rm` asks first, with keeping the VM preselected, when something would be lost: running commands, uncommitted files, commits on other branches or
 on a detached HEAD, stashes, commits you didn't deliver, or a VM it can't check, also when only the running commands
