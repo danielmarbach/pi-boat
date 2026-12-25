@@ -10,6 +10,8 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-25
+
 ### Added
 
 - `pi --boat` runs `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `!` and `!!` in a boat VM, at the same
