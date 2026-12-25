@@ -15,6 +15,8 @@ import {
 import { BoatCli } from "./boat-cli.ts";
 import { printable } from "./commits.ts";
 import { type BoatConfig, DEFAULT_EXCLUDE, type LoadedConfig, loadConfig, matchesGlob } from "./config.ts";
+import type { LeftoverJob } from "./jobs.ts";
+import { LISTED_LEFTOVERS, leftoverLines } from "./leftovers.ts";
 import { VmLink } from "./link.ts";
 import { provision, reconnect } from "./provision.ts";
 import { committedFile, inspectRepo, type Repo, repoRoot } from "./repo.ts";
@@ -23,6 +25,8 @@ import { ownFolder, planSkillUpload, type SkillUpload, uploadCode, uploadSkill }
 const LEASE_RENEWAL_MS = 10 * 60_000;
 const BEFORE_CLOSE_TIMEOUT_MS = 15_000;
 const GC_TIMEOUT_MS = 5_000;
+const LIST_TIMEOUT_MS = 10_000;
+const LEFTOVERS_MESSAGE = "boat-jobs";
 
 /** A connected VM and what the host recorded about it. */
 export interface LiveVm {
@@ -75,6 +79,10 @@ export class BoatSession {
 	#exclude: string[] = DEFAULT_EXCLUDE;
 	#stopLease: (() => void) | undefined;
 	#ownedRepo: string | undefined;
+	/** Commands of the VM the user and the agent were told about. */
+	readonly #told = new Set<string>();
+	/** Ended ones among them that no request to the model has carried yet. */
+	readonly #unread = new Set<string>();
 
 	constructor(pi: ExtensionAPI, ctx: ExtensionContext, options: { connectOnly: boolean; inheritedChild?: boolean }) {
 		this.#pi = pi;
@@ -198,6 +206,20 @@ export class BoatSession {
 		if (live?.binding.vmId === binding.vmId) live.binding.baseCommit = baseCommit;
 	}
 
+	/** A request to the model carries these messages: the ends of commands they report count as read. */
+	requested(messages: readonly { role: string; customType?: string; details?: unknown }[]): void {
+		const live = this.live();
+		if (!live || this.#unread.size === 0) return;
+		const read = messages
+			.flatMap((message) =>
+				message.role === "custom" && message.customType === LEFTOVERS_MESSAGE
+					? ((message.details as { ids?: string[] } | undefined)?.ids ?? [])
+					: [],
+			)
+			.filter((id) => this.#unread.delete(id));
+		if (read.length > 0) void live.link.jobs.acknowledge(read).catch(() => {});
+	}
+
 	async status(): Promise<string> {
 		const state = this.#state;
 		if (state.kind === "preparing") return "pi-boat: preparing the VM";
@@ -274,6 +296,36 @@ export class BoatSession {
 		this.#ownedRepo = repo.root;
 		OWNERS.set(repo.root, this.sessionId);
 		await withRepoLock(this.agentDir, repo.root, signal, () => this.#provisionAndUpload(repo, config, setup, skills, signal));
+		const live = this.live();
+		if (live) await this.#tellLeftovers(live.link, signal);
+	}
+
+	/** Tell the user now, and the agent with its next request, what an earlier or another session left in the VM. */
+	async #tellLeftovers(link: VmLink, signal: AbortSignal): Promise<void> {
+		let jobs: LeftoverJob[];
+		try {
+			jobs = await link.jobs.leftovers(AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]));
+		} catch (error) {
+			if (!signal.aborted) this.#say(`pi-boat: the commands in the VM could not be listed: ${(error as Error).message}`, "warning");
+			return;
+		}
+		const news = jobs.filter((job) => !this.#told.has(job.id));
+		if (news.length === 0 || signal.aborted) return;
+		const shown = news.slice(0, LISTED_LEFTOVERS);
+		for (const job of shown) {
+			this.#told.add(job.id);
+			if (job.state !== "running") this.#unread.add(job.id);
+		}
+		const text = [
+			"pi-boat: commands of an earlier or another session in this VM that still run, or whose end pi-boat has no record of having passed on:",
+			...leftoverLines(news),
+		].join("\n");
+		this.#say(text, "warning");
+		this.#pi.sendMessage(
+			{ customType: LEFTOVERS_MESSAGE, content: printable(text), display: false, details: { ids: shown.map((job) => job.id) } },
+			// Waits for the next request and never starts a turn.
+			{ triggerTurn: false },
+		);
 	}
 
 	async #connect(root: string | undefined): Promise<void> {
@@ -340,6 +392,8 @@ export class BoatSession {
 			this.#becomeReady({ link, binding }, false);
 		} catch (error) {
 			this.#stopLease?.();
+			// What ran during this preparation, such as the setup script, was read here.
+			await link.jobs.gc({ signal: AbortSignal.timeout(GC_TIMEOUT_MS) }).catch(() => {});
 			await link.close();
 			throw error;
 		}

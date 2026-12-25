@@ -4,6 +4,7 @@ start ID [--boot B] [--timeout S] --cap BYTES --cwd DIR --offset N [--ack IDS] -
 follow ID [--boot B] --offset N
 kill ID [--boot B] --offset N
 running
+leftovers [--ack IDS]
 gc --max-age SECONDS [--ack IDS]
 
 start, follow and kill write the raw log from the offset to stdout and JSON control lines to stderr.
@@ -28,6 +29,8 @@ STARTING_LIMIT = 30.0
 # After the command exits, output is collected until it is quiet this long, but never longer than DRAIN_LIMIT.
 DRAIN_IDLE = 0.1
 DRAIN_LIMIT = 2.0
+COMMAND_LIMIT = 500
+LISTED_LIMIT = 200
 
 
 def job_dir(job_id):
@@ -194,7 +197,8 @@ def supervise(directory, options, argv):
     if not claim(directory):
         return
     boot = boot_id()
-    owner = {"boot": boot, "pid": os.getpid(), "startTime": process_stat(os.getpid())[2]}
+    text = argv[2] if len(argv) == 3 and argv[:2] == ["bash", "-c"] else " ".join(argv)
+    owner = {"boot": boot, "pid": os.getpid(), "startTime": process_stat(os.getpid())[2], "command": text[:COMMAND_LIMIT]}
     write_state(directory, {"state": "starting", **owner})
     log = Log(os.path.join(directory, "log"), options.cap)
     cancel = os.path.join(directory, "cancel")
@@ -393,14 +397,17 @@ def acknowledge(ids):
             pass
 
 
+def job_names():
+    try:
+        return os.listdir(ROOT)
+    except FileNotFoundError:
+        return []
+
+
 def running():
     """Print the commands of the jobs that have not ended."""
-    try:
-        names = os.listdir(ROOT)
-    except FileNotFoundError:
-        names = []
     commands = []
-    for name in names:
+    for name in job_names():
         state = read_state(os.path.join(ROOT, name))
         if state is None or state["state"] == "done":
             continue
@@ -416,25 +423,59 @@ def running():
     print(json.dumps(commands))
 
 
+def leftover(directory, boot):
+    """What is left to say about a job: it runs, or its end or loss was not read. Else None."""
+    state = read_state(directory)
+    if state is None:
+        return None
+    lost = None
+    if state["state"] != "done":
+        if state["boot"] != boot:
+            lost = "restart"
+        elif alive(state["pid"], state["startTime"]):
+            return {"state": "running", "command": state.get("command", "")}
+        else:
+            # The supervisor may have finished between reading its record and looking for it.
+            state = read_state(directory) or state
+            lost = None if state["state"] == "done" else "supervisor"
+    if os.path.exists(os.path.join(directory, "read")):
+        return None
+    how = {"state": "lost", "why": lost} if lost else {"state": "ended", "reason": state["reason"], "exitCode": state["exitCode"]}
+    return {**how, "command": state.get("command", "")}
+
+
+def leftovers():
+    """Print, as JSON, the jobs that run, or ended or were lost without their end having been read; newest first."""
+    boot = boot_id()
+    found = []
+    for name in job_names():
+        directory = os.path.join(ROOT, name)
+        try:
+            job = leftover(directory, boot) if JOB_ID.fullmatch(name) else None
+            if job:
+                changed = os.stat(os.path.join(directory, "state.json")).st_mtime
+                found.append((changed, {"id": name, "log": os.path.join(directory, "log"), **job}))
+        except (OSError, KeyError, TypeError):
+            pass
+    found.sort(key=lambda entry: entry[0], reverse=True)
+    print(json.dumps([job for _, job in found[:LISTED_LIMIT]]))
+
+
 def collect_garbage(max_age):
-    """Remove jobs that ended more than max_age seconds ago and whose output was read."""
-    try:
-        names = os.listdir(ROOT)
-    except FileNotFoundError:
-        return
+    """Remove jobs that were marked as read more than max_age seconds ago and no longer run."""
     now = time.time()
-    for name in names:
+    for name in job_names():
         directory = os.path.join(ROOT, name)
         state = read_state(directory)
-        if state is None or not os.path.exists(os.path.join(directory, "read")):
+        if state is None:
             continue
-        if state["state"] == "done":
-            finished = state["finished"]
-        elif state["boot"] != boot_id() or not alive(state["pid"], state["startTime"]):
-            finished = os.stat(os.path.join(directory, "read")).st_mtime
-        else:
+        try:
+            marked = os.stat(os.path.join(directory, "read")).st_mtime
+        except FileNotFoundError:
             continue
-        if now - finished >= max_age:
+        if state["state"] != "done" and state["boot"] == boot_id() and alive(state["pid"], state["startTime"]):
+            continue
+        if now - marked >= max_age:
             shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -445,7 +486,7 @@ def main():
         split = arguments.index("--")
         arguments, command = arguments[:split], arguments[split + 1 :]
     parser = argparse.ArgumentParser(prog="job.py", allow_abbrev=False)
-    parser.add_argument("action", choices=["start", "follow", "kill", "running", "gc"])
+    parser.add_argument("action", choices=["start", "follow", "kill", "running", "leftovers", "gc"])
     parser.add_argument("id", nargs="?")
     parser.add_argument("--boot")
     parser.add_argument("--timeout", type=float)
@@ -462,6 +503,9 @@ def main():
         return
     if options.action == "running":
         running()
+        return
+    if options.action == "leftovers":
+        leftovers()
         return
     if options.id is None:
         parser.error("a job id is required")

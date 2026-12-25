@@ -279,6 +279,59 @@ describe("jobs in a VM", () => {
 		assert.equal(running.output().toString(), "up\n");
 	});
 
+	test("lists what runs, and what ended or was lost without being read, with its command", async () => {
+		vm.container.shell("rm -rf ~/.pi-boat/jobs");
+		const reader = vm.client();
+		await follow(reader, "echo seen").result;
+		// Each command has its own client, as one of a pi that was killed: none of them says it read the end.
+		await follow(vm.client(), "exit 3").result;
+		await follow(vm.client(), "sleep 341", { timeoutSeconds: 1 }).result;
+		await assert.rejects(follow(vm.client(), "echo up; kill -KILL $PPID; sleep 1").result, JobLostError);
+		await follow(vm.client(), `true ${"x".repeat(600)}`).result;
+		const older = (await follow(vm.client(), "exit 4").result).jobId;
+		vm.container.shell(
+			`cd ~/.pi-boat/jobs/$1 && python3 -c 'import json; s = json.load(open("state.json")); del s["command"]; json.dump(s, open("state.json", "w"))'`,
+			older,
+		);
+		const following = vm.client();
+		const running = follow(following, "echo up\n\tsleep 342");
+		await running.until(() => running.output().includes("up"));
+		await reader.gc();
+
+		const jobs = await vm.client().leftovers();
+		const summary = jobs.map((job) => `${job.how}: ${job.command.slice(0, 20)}`).sort();
+		assert.deepEqual(summary, [
+			"ended at its timeout: sleep 341",
+			"ended with exit code 0: true xxxxxxxxxxxxxxx",
+			"ended with exit code 3: exit 3",
+			"ended with exit code 4: ",
+			"lost, its supervisor died: echo up; kill -KILL ",
+			"running: echo up sleep 342",
+		]);
+		assert.equal(jobs.find((job) => job.command.startsWith("true "))?.command.length, 500);
+		for (const job of jobs) assert.equal(job.logPath, `/home/user/.pi-boat/jobs/${job.id}/log`);
+		assert.equal((await following.leftovers()).find((job) => job.command.endsWith("342"))?.state, "running");
+
+		await vm.client().acknowledge(jobs.filter((job) => job.state !== "running").map((job) => job.id));
+		assert.deepEqual((await vm.client().leftovers()).map((job) => job.state), ["running"]);
+		running.cancel();
+		await running.result;
+		assert.deepEqual((await following.leftovers()).map((job) => job.command), []);
+	});
+
+	test("gc counts the age from when the end was read, not from when the job ended", async () => {
+		const client = vm.client();
+		const job = await follow(client, "echo long ago").result;
+		vm.container.shell(
+			`cd ~/.pi-boat/jobs/$1 && python3 -c 'import json; s = json.load(open("state.json")); s["finished"] = 0; json.dump(s, open("state.json", "w"))'`,
+			job.jobId,
+		);
+		await client.gc();
+		assert.equal(vm.container.shell('test -f "$1" && echo yes || echo no', job.logPath as string), "yes\n");
+		await client.gc({ maxAgeSeconds: 0 });
+		assert.equal(vm.container.shell('test -f "$1" && echo yes || echo no', job.logPath as string), "no\n");
+	});
+
 	test("a new boot id makes a running job lost and it is not started again", async () => {
 		await follow(vm.client(), "rm -f ~/boots").result;
 		const job = follow(vm.client(), "echo ran >> ~/boots; echo up; sleep 331");
@@ -293,6 +346,8 @@ describe("jobs in a VM", () => {
 		await assert.rejects(stale.result, JobLostError);
 		assert.deepEqual(lines("/home/user/boots"), ["ran"]);
 		await vm.connect();
+		const lost = (await vm.client().leftovers()).find((listed) => listed.command.includes("sleep 331"));
+		assert.equal(lost?.how, "lost when the VM restarted");
 		assert.equal((await follow(vm.client(), "echo again >> ~/boots").result).exitCode, 0);
 		assert.deepEqual(lines("/home/user/boots"), ["ran", "again"]);
 	});

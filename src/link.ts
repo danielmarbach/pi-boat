@@ -2,13 +2,16 @@ import { readFileSync } from "node:fs";
 import { type Connection, isConnectionLost, RemoteError, sshConnection } from "@earendil-works/pi-env";
 import { type BoatCli, vmProblem } from "./boat-cli.ts";
 import { runOverPiEnv } from "./job-vm.ts";
-import { boundedOutput, JobClient, MAX_OUTPUT_BYTES } from "./jobs.ts";
+import { boundedOutput, JobClient, type JobLedger, jobLedger, MAX_OUTPUT_BYTES } from "./jobs.ts";
 import { type Endpoint, piEnvTarget } from "./ssh.ts";
 
 /** pi-env's frame-friendly size for one read or write. */
 const CHUNK = 512 * 1024;
 
 const SEARCH = readFileSync(new URL("../vm/search.py", import.meta.url), "utf8");
+
+// Per VM, so that a reconnect doesn't forget which commands this process followed to their end.
+const LEDGERS = new Map<string, JobLedger>();
 
 export interface VmAddress {
 	vmId: string;
@@ -50,11 +53,16 @@ export class VmLink {
 				hostKeyAlias: address.vmId,
 			}),
 		).connection;
-		this.jobs = new JobClient({
-			run: (program) => runOverPiEnv(this.connection, program),
-			problem: (signal) => vmProblem(cli, address.vmId, signal),
-			bootId: () => address.bootId,
-		});
+		const ledger = LEDGERS.get(address.vmId) ?? jobLedger();
+		LEDGERS.set(address.vmId, ledger);
+		this.jobs = new JobClient(
+			{
+				run: (program) => runOverPiEnv(this.connection, program),
+				problem: (signal) => vmProblem(cli, address.vmId, signal),
+				bootId: () => address.bootId,
+			},
+			{ ledger },
+		);
 	}
 
 	/** The VM user's home folder. */

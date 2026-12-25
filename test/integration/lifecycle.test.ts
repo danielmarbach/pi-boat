@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { PiRpc } from "../fixture/pi-rpc.ts";
 import { type Vm, World } from "../fixture/world.ts";
 
@@ -298,6 +299,103 @@ describe("a new VM that is far away", () => {
 		await pi.close();
 		assert.equal(boatCalls(world, "delete").length, 3);
 		assert.equal(boatCalls(world, "new").length, 4);
+	});
+});
+
+describe("commands that outlive pi", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start();
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	const about = "of an earlier or another session";
+	const told = (pi: PiRpc) => notifications(pi).filter((message) => message.includes(about));
+	const untilTold = (pi: PiRpc) => pi.waitFor((event) => event.method === "notify" && String(event.message).includes(about));
+	const started = (pi: PiRpc) => pi.events.filter((event) => event.type === "agent_start").length;
+	const status = async (pi: PiRpc) => {
+		await pi.prompt("/boat");
+		return notifications(pi).at(-1) ?? "";
+	};
+	const until = async (condition: () => boolean, what: string) => {
+		for (const deadline = Date.now() + 90_000; !condition(); await delay(200)) {
+			assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
+		}
+	};
+	const lastRequest = () => JSON.stringify(world.contexts().at(-1)?.messages);
+
+	test("are listed, and their end is told to the user and, once, to the agent", async () => {
+		const first = world.pi(["--boat", "--boat-yes"]);
+		await run(first, "true");
+		await first.send({ type: "prompt", message: script(["bash", { command: "echo up > up; while [ ! -e go ]; do sleep 0.2; done; echo late" }]) });
+		await until(() => world.inVm("cat up 2>/dev/null || true") === "up\n", "the command to start");
+		await first.kill();
+
+		const second = world.pi(["--boat", "--continue"]);
+		await untilTold(second);
+		assert.match(told(second)[0] ?? "", /running: echo up > up; while .*\n +log: \/.*\/\.pi-boat\/jobs\/[0-9a-f]+\/log/);
+		assert.match(await status(second), /running: echo up > up;/);
+		world.inVm("touch go");
+		await until(() => world.vm.container.processes("while [ ! -e go ]").length === 0, "the command to end");
+		assert.match(await status(second), /ended with exit code 0: echo up > up;/);
+		assert.equal(started(second), 0);
+		await second.close();
+
+		// Told, but no request carried it: still not read.
+		const third = world.pi(["--boat", "--continue"]);
+		await untilTold(third);
+		assert.match(told(third)[0] ?? "", /ended with exit code 0: echo up > up;/);
+		assert.equal(started(third), 0);
+		await third.close();
+
+		const fourth = world.pi(["--boat", "--continue"]);
+		await untilTold(fourth);
+		await fourth.prompt("what happened?");
+		assert.match(lastRequest(), /of an earlier or another session[^"]*ended with exit code 0: echo up > up;/);
+		await until(() => world.inVm("ls ~/.pi-boat/jobs/*/read 2>/dev/null | wc -l").trim() === "2", "the end to be marked as read");
+		assert.doesNotMatch(await status(fourth), /echo up|log:/);
+		await fourth.close();
+
+		const fifth = world.pi();
+		await run(fifth, "true");
+		assert.deepEqual(told(fifth), []);
+
+		// What this session runs is running, and once its end arrived it isn't listed.
+		await fifth.send({ type: "prompt", message: script(["bash", { command: "while [ ! -e again ]; do sleep 0.2; done" }]) });
+		await until(() => world.vm.container.processes("while [ ! -e again ]").length > 0, "the command to start");
+		assert.match(await status(fifth), /running: while \[ ! -e again \]/);
+		const settled = fifth.events.length;
+		world.inVm("touch again");
+		await fifth.waitFor((event) => event.type === "agent_settled", settled);
+		assert.doesNotMatch(await status(fifth), /log:/);
+		await fifth.close();
+	});
+
+	test("a setup script that failed is not one of them", async () => {
+		world.commit({ ".pi/boat.json": JSON.stringify({ setup: "setup.sh" }), "setup.sh": "exit 1\n" });
+		world.inVm("rm -rf up go again");
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		assert.match((await run(pi, "true")).text, /setup\.sh failed/);
+		world.commit({ "setup.sh": "true\n" });
+		await pi.prompt("/boat retry");
+		assert.equal((await run(pi, "echo ok")).text, "ok\n");
+		assert.deepEqual(told(pi), []);
+		await pi.close();
+	});
+
+	test("that they can't be listed doesn't fail the start", async () => {
+		world.inVm(
+			`for f in ~/.pi-boat/job-*.py; do mv "$f" "$f.real"; ` +
+				`printf 'import runpy, sys\\nif sys.argv[1] == "leftovers": print("\\\\x1b garbage")\\nelse: runpy.run_path("%s", run_name="__main__")\\n' "$f.real" > "$f"; done`,
+		);
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		assert.equal((await run(pi, "echo ok")).text, "ok\n");
+		assert.match(notifications(pi).join("\n"), /the commands in the VM could not be listed/);
+		assert.match(await status(pi), /VM bx_test0001: ready[^]*The commands in the VM could not be listed/);
+		assert.doesNotMatch(JSON.stringify(pi.ui), /\\u001b/);
+		await pi.close();
 	});
 });
 

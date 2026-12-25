@@ -95,7 +95,7 @@ A session started with `--boat` stays a boat session: resuming it, `/new` and fo
 
 | Command | What it does |
 |---|---|
-| `/boat` or `/boat status` | The VM, its state, the uploaded commit, and how many commits wait for delivery. It never resumes a stopped VM |
+| `/boat` or `/boat status` | The VM, its state, the uploaded commit, how many commits wait for delivery, and the commands that still run in the VM or ended unseen. It never resumes a stopped VM |
 | `/boat retry` | Prepare or reconnect again, for instance after the VM was stopped |
 | `/boat deliver` | Get the VM's commits back |
 | `/boat rm` | Delete the VM |
@@ -250,9 +250,16 @@ pi's screen. You don't need `gpg.ssh.allowedSignersFile` for delivery: pi-boat c
 
 ## Disconnects, sleep and the lease
 
-A command in the VM doesn't depend on your connection. If the network drops or your laptop sleeps, the command keeps
-running, pi shows that it is reconnecting, and the output continues where it stopped. A command is never started a
-second time when pi-boat doesn't know whether it started.
+A command in the VM doesn't depend on your connection. While pi runs: if the network drops or your laptop sleeps, the
+command keeps running, pi shows that it is reconnecting, and the output continues where it stopped. A command is never
+started a second time when pi-boat doesn't know whether it started.
+
+If pi itself is killed or crashes, its commands keep running in the VM, but nothing follows them any more: their output
+and exit code don't come back to the session by themselves. At the next start pi-boat tells you and the agent which
+commands still run and which ended or were lost meanwhile, each with its log file in the VM. It doesn't follow them
+again. `/boat status` lists them too, until the agent was told how they ended. The list can contain the last command
+before a crash although the agent saw its result, and commands of a second pi in the same repository. Logs are removed
+from the VM a day after they count as read.
 
 The VM itself has a lease. While pi runs, pi-boat extends it every ten minutes by `leaseMinutes`. When nobody extends it,
 boat stops the VM: running commands end, the disk stays. After you quit pi, the VM keeps running until the lease runs

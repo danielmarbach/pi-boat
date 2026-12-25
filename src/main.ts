@@ -107,6 +107,8 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 		event.systemPromptOptions.sections = { ...event.systemPromptOptions.sections, boat: PROMPT };
 	});
 
+	pi.on("context", (event) => session?.requested(event.messages));
+
 	pi.on("session_shutdown", close);
 
 	return {

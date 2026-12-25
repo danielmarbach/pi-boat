@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { boundedOutput, JobClient, type JobVm, OutputLimitError } from "../../src/jobs.ts";
+import { boundedOutput, JobClient, jobLedger, type JobVm, OutputLimitError } from "../../src/jobs.ts";
+import { leftoverLines } from "../../src/leftovers.ts";
 
 /** A VM whose supervisor writes `stderr` and exits; `thrown` is what its callback threw, which would crash pi. */
 function vmSaying(stderr: string) {
@@ -50,6 +51,63 @@ describe("what the supervisor says", () => {
 		assert.equal((await run(client)).logPath, "x<U+001B>]52;c;eA==<U+0007>");
 		const lost = vmSaying(line({ boat: "lost", why: hostile }));
 		await assert.rejects(run(lost.client), { message: /x<U\+001B>\]52/ });
+	});
+});
+
+describe("the VM's list of leftover commands", () => {
+	const id = "0123456789abcdef";
+	const entry = { id, command: "make", state: "ended", reason: "exit", exitCode: 2, log: `/home/user/.pi-boat/jobs/${id}/log` };
+	const listing = (stdout: string, ledger = jobLedger()) => {
+		const vm: JobVm = {
+			run: async (program) => {
+				program.onStdout(Buffer.from(stdout));
+				return 0;
+			},
+			problem: async () => undefined,
+			bootId: () => undefined,
+		};
+		return new JobClient(vm, { ledger }).leftovers();
+	};
+
+	test("skips what is not an entry, and fails on what is not a list", async () => {
+		const bad = [
+			null,
+			7,
+			{ ...entry, id: "../../etc" },
+			{ ...entry, log: "/etc/passwd" },
+			{ ...entry, log: `/x\n/.pi-boat/jobs/${id}/log` },
+			{ ...entry, state: "gone" },
+			{ ...entry, reason: "exit", exitCode: "2" },
+			{ ...entry, state: "lost", why: "because" },
+		];
+		assert.deepEqual(await listing(JSON.stringify([...bad, entry])), [
+			{ id, command: "make", state: "ended", how: "ended with exit code 2", logPath: entry.log },
+		]);
+		for (const stdout of ["", "{", "{}", '"x"']) await assert.rejects(listing(stdout), stdout);
+	});
+
+	test("shows a command on one line, cut, and unable to steer the terminal", async () => {
+		const command = `echo\n\tone\u001b]0;x\u0007 ${"y".repeat(10_000)}`;
+		const [job] = await listing(JSON.stringify([{ ...entry, command }]));
+		assert.match(job?.command ?? "", /^echo one<U\+001B>\]0;x<U\+0007> y+$/);
+		assert.ok((job?.command.length ?? 0) < 600);
+		const [unnamed] = await listing(JSON.stringify([{ ...entry, command: undefined }]));
+		assert.match(leftoverLines([unnamed as never])[0] ?? "", new RegExp(`exit code 2: ${id}$`));
+	});
+
+	test("shows no more than twenty and counts the rest", () => {
+		const job = { id, command: "c", state: "running" as const, how: "running", logPath: "l" };
+		const lines = leftoverLines(Array.from({ length: 23 }, () => job));
+		assert.equal(lines.length, 41);
+		assert.equal(lines.at(-1), "  and 3 more");
+	});
+
+	test("lists what this session follows as running, and never as ended or lost", async () => {
+		const ledger = jobLedger();
+		ledger.following.add(id);
+		const [followed] = await listing(JSON.stringify([entry]), ledger);
+		assert.equal(followed?.how, "running");
+		assert.deepEqual(await listing(JSON.stringify([{ ...entry, state: "lost", why: "supervisor" }]), ledger), []);
 	});
 });
 

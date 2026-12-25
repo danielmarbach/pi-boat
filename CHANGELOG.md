@@ -20,6 +20,8 @@ pi-boat — what changed for them, not how it was implemented internally.
   asking and implies `--boat`. It doesn't approve what a project's `.pi/boat.json` asks to upload or spend
   (`skills`, `machine`, `leaseMinutes`, `maxRoundTripMs`); those are ignored unless you approved them interactively.
 - Commands keep running through a lost connection or a sleeping laptop, and their output continues where it stopped.
+  After pi was killed, the next start tells you and the agent which commands still run and which ended or were lost,
+  with their log files in the VM, and `/boat status` lists them.
 - One VM per repository: it is reused, resumed when stopped, and replaced when a new one is too far away. Its lease
   is extended while pi runs. When boat no longer knows the VM, pi-boat names it and the undelivered commits it
   leaves behind.

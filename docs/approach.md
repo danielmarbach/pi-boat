@@ -54,6 +54,12 @@ sessions with plain `pi` would use the local tools.
 **Why:** `pi-env` stops running commands 30 seconds after the connection goes silent. With jobs, a command survives a
 sleeping laptop or a lost network, and pi continues from the last byte it read.
 
+That holds while pi lives. A job also outlives a killed pi, but the call that waited for it is gone. So each job keeps its
+command, and the VM keeps track of which ends were received. The next start lists the rest to the user and puts the list
+in front of the model with its next request, without starting a turn. An ended job counts as read only once a request
+carried it. Following such a job again was left out: its tool call no longer exists, and its log is a file the agent can
+read.
+
 **Limits:** the VM stops when its lease runs out (two hours by default) and takes running commands with it. If pi itself has to
 keep working while your laptop is closed, run pi on a machine that stays on.
 

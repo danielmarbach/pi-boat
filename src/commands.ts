@@ -13,6 +13,7 @@ import {
 	undelivered,
 	writeMap,
 } from "./deliver.ts";
+import { leftoverLines } from "./leftovers.ts";
 import { isAncestor } from "./repo.ts";
 import type { BoatSession, LiveVm } from "./session.ts";
 import { adoptDelivered, collect } from "./vm-commits.ts";
@@ -49,7 +50,14 @@ export async function statusReport(session: BoatSession): Promise<string> {
 		(count) => (count > 0 ? waiting(count) : "No commits waiting for delivery"),
 		(error: Error) => `The VM's commits could not be collected: ${error.message}`,
 	);
-	return `${text}\n${open}`;
+	const commands = await vm.link.jobs.leftovers().then(
+		(jobs) =>
+			jobs.length > 0
+				? ["Commands in the VM that still run, or whose end pi-boat has no record of having passed on:", ...leftoverLines(jobs)]
+				: [],
+		(error: Error) => [`The commands in the VM could not be listed: ${error.message}`],
+	);
+	return [text, open, ...commands].join("\n");
 }
 
 /** At the end of a session, so that the commits are on the host even if the VM is not reachable later. */

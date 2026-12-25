@@ -152,6 +152,12 @@ export class PiRpc {
 		return { output: data.output as string, exitCode: data.exitCode as number };
 	}
 
+	/** As `kill -9`: nothing of pi gets to shut down. */
+	async kill(): Promise<void> {
+		this.#child.kill("SIGKILL");
+		await this.#exited;
+	}
+
 	/** Close stdin, which makes pi shut its session down, and wait for it to exit. */
 	async close(): Promise<number | null> {
 		this.#child.stdin.end();

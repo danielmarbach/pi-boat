@@ -94,11 +94,52 @@ export interface JobResult {
 	logPath: string | undefined;
 }
 
+/** What outlives one connection to a VM: the jobs being followed, and the ones whose end the VM has not been told of. */
+export interface JobLedger {
+	following: Set<string>;
+	unacknowledged: Set<string>;
+}
+
+export const jobLedger = (): JobLedger => ({ following: new Set(), unacknowledged: new Set() });
+
+/** A job that runs in the VM, or one whose end nobody is known to have read. */
+export interface LeftoverJob {
+	id: string;
+	/** On one line, cut, and safe to show. */
+	command: string;
+	state: "running" | "ended" | "lost";
+	/** How it stands, in words. */
+	how: string;
+	logPath: string;
+}
+
+const SHOWN_CHARS = 500;
+const JOB_ID = /^[0-9a-f]{8,64}$/;
+
+/** One entry of the supervisor's list, or `undefined` when it isn't one. */
+function parseLeftover(entry: unknown): LeftoverJob | undefined {
+	if (typeof entry !== "object" || entry === null) return undefined;
+	const { id, command, state, reason, exitCode, why, log } = entry as Record<string, unknown>;
+	if (typeof id !== "string" || !JOB_ID.test(id)) return undefined;
+	if (typeof log !== "string" || !log.endsWith(`/.pi-boat/jobs/${id}/log`) || /\p{Cc}/u.test(log)) return undefined;
+	let how: string;
+	if (state === "running") how = "running";
+	else if (state === "lost" && why === "restart") how = "lost when the VM restarted";
+	else if (state === "lost" && why === "supervisor") how = "lost, its supervisor died";
+	else if (state === "ended" && reason === "timeout") how = "ended at its timeout";
+	else if (state === "ended" && reason === "killed") how = "was killed";
+	else if (state === "ended" && reason === "exit" && Number.isSafeInteger(exitCode)) how = `ended with exit code ${exitCode as number}`;
+	else return undefined;
+	const line = typeof command === "string" ? command.slice(0, 2 * SHOWN_CHARS).replace(/\s+/g, " ").trim() : "";
+	return { id, state, how, command: printable(line.slice(0, SHOWN_CHARS)), logPath: printable(log.slice(0, SHOWN_CHARS)) };
+}
+
 export interface JobClientOptions {
 	logCapBytes?: number;
 	/** How long a cancellation may take before it is reported as unconfirmed. */
 	cancelTimeoutMs?: number;
 	retryDelayMs?: (attempt: number) => number;
+	ledger?: JobLedger;
 }
 
 const LOG_CAP_BYTES = 50 * 1024 * 1024;
@@ -170,8 +211,8 @@ function parseControl(line: string): Control | undefined {
 export class JobClient {
 	readonly #vm: JobVm;
 	readonly #options: Required<JobClientOptions>;
-	/** Finished jobs whose output arrived completely; the VM keeps a log until it learns that. */
-	readonly #unacknowledged = new Set<string>();
+	/** `unacknowledged`: finished jobs whose end arrived; the VM keeps a log until it learns that. */
+	readonly #ledger: JobLedger;
 
 	constructor(vm: JobVm, options: JobClientOptions = {}) {
 		this.#vm = vm;
@@ -179,12 +220,23 @@ export class JobClient {
 			logCapBytes: LOG_CAP_BYTES,
 			cancelTimeoutMs: 15_000,
 			retryDelayMs: (attempt) => Math.min(500 * 2 ** attempt, 10_000),
+			ledger: jobLedger(),
 			...options,
 		};
+		this.#ledger = this.#options.ledger;
 	}
 
 	async run(request: JobRequest): Promise<JobResult> {
 		const jobId = randomBytes(12).toString("hex");
+		this.#ledger.following.add(jobId);
+		try {
+			return await this.#run(jobId, request);
+		} finally {
+			this.#ledger.following.delete(jobId);
+		}
+	}
+
+	async #run(jobId: string, request: JobRequest): Promise<JobResult> {
 		const signal = request.signal ?? new AbortController().signal;
 		const bootId = this.#vm.bootId();
 		let offset = 0;
@@ -205,7 +257,7 @@ export class JobClient {
 		for (;;) {
 			if (signal.aborted) cancel ??= AbortSignal.timeout(this.#options.cancelTimeoutMs);
 			const action = cancel ? "kill" : logPath === undefined ? "start" : "follow";
-			const acknowledged = action === "start" ? [...this.#unacknowledged] : [];
+			const acknowledged = action === "start" ? [...this.#ledger.unacknowledged] : [];
 			const args = [action, jobId, "--offset", String(offset)];
 			if (bootId !== undefined) args.push("--boot", bootId);
 			if (action === "start") {
@@ -236,7 +288,7 @@ export class JobClient {
 						connected();
 						if (message.boat === "started") {
 							logPath = message.log;
-							for (const id of acknowledged) this.#unacknowledged.delete(id);
+							for (const id of acknowledged) this.#ledger.unacknowledged.delete(id);
 						} else if (message.boat === "end") end = message;
 						else lost = message.why;
 					},
@@ -257,11 +309,12 @@ export class JobClient {
 			if (flood.signal.aborted) return this.#stopFlood(jobId, offset);
 			if (lost !== undefined) {
 				if (cancel) throw unconfirmed(lost);
+				this.#ledger.unacknowledged.add(jobId);
 				throw new JobLostError(`The job is lost: ${lost}. It was not started again.`);
 			}
 			if (!end) throw new Error("The job supervisor ended without a result");
 			if (offset < end.length) continue;
-			this.#unacknowledged.add(jobId);
+			this.#ledger.unacknowledged.add(jobId);
 			if (cancel && end.survivors) throw unconfirmed("some processes could not be killed");
 			const reason = cancel || end.reason === "killed" ? "cancelled" : end.reason;
 			return {
@@ -293,13 +346,41 @@ export class JobClient {
 		return commands;
 	}
 
-	/** Remove logs in the VM that ended long enough ago and were read. */
+	/** What runs in the VM, and what ended or was lost there without its end having been read by anyone. */
+	async leftovers(signal: AbortSignal = AbortSignal.timeout(30_000)): Promise<LeftoverJob[]> {
+		const followed = new Set(this.#ledger.following);
+		const acknowledged = [...this.#ledger.unacknowledged];
+		const args = ["leftovers", ...(acknowledged.length > 0 ? ["--ack", acknowledged.join(",")] : [])];
+		const output: Uint8Array[] = [];
+		await boundedOutput(MAX_OUTPUT_BYTES, signal, (bounded, keep) => this.#supervisor(args, bounded, keep(output), () => {}));
+		const listed: unknown = JSON.parse(Buffer.concat(output).toString("utf8"));
+		if (!Array.isArray(listed)) throw new Error("The job supervisor listed no jobs");
+		for (const id of this.#ledger.following) followed.add(id);
+		for (const id of acknowledged) this.#ledger.unacknowledged.delete(id);
+		return listed.flatMap((entry) => {
+			const job = parseLeftover(entry);
+			if (!job) return [];
+			// Its end arrived while the VM was asked.
+			if (this.#ledger.unacknowledged.has(job.id)) return [];
+			if (!followed.has(job.id)) return [job];
+			// This session hears about what it follows from the command itself.
+			return job.state === "lost" ? [] : [{ ...job, state: "running" as const, how: "running" }];
+		});
+	}
+
+	/** Tell the VM that the ends of these jobs were read, so that they are not listed again. */
+	async acknowledge(ids: readonly string[]): Promise<void> {
+		for (const id of ids) this.#ledger.unacknowledged.add(id);
+		await this.gc();
+	}
+
+	/** Remove logs in the VM that were read long enough ago. */
 	async gc(options: { maxAgeSeconds?: number; signal?: AbortSignal } = {}): Promise<void> {
-		const acknowledged = [...this.#unacknowledged];
+		const acknowledged = [...this.#ledger.unacknowledged];
 		const args = ["gc", "--max-age", String(options.maxAgeSeconds ?? LOG_MAX_AGE_SECONDS)];
 		if (acknowledged.length > 0) args.push("--ack", acknowledged.join(","));
 		await this.#supervisor(args, options.signal ?? AbortSignal.timeout(30_000), () => {}, () => {});
-		for (const id of acknowledged) this.#unacknowledged.delete(id);
+		for (const id of acknowledged) this.#ledger.unacknowledged.delete(id);
 	}
 
 	async #problem(signal: AbortSignal): Promise<VmProblem | undefined> {
