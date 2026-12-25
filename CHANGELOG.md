@@ -42,4 +42,5 @@ pi-boat — what changed for them, not how it was implemented internally.
   terminal. Names in `skills` and `exclude` are restricted to letters, digits, `_`, `.`, `:`, `-` and `*`.
 - With `pi-subagents`, children run in the same VM. Launch options and subagent tools that would run commands or
   write files on your machine are blocked.
+- A pi that has `PI_SUBAGENT_CHILD=1` in its environment only uses a VM that another session prepared, and says so.
 - Requires pi 1.11.0 or newer.

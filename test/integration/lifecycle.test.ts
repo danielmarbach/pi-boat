@@ -301,6 +301,33 @@ describe("a new VM that is far away", () => {
 	});
 });
 
+describe("a pi that inherited PI_SUBAGENT_CHILD", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start();
+		world.env.PI_SUBAGENT_CHILD = "1";
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	test("says why it prepares nothing and what to do, on tools, status and retry", async () => {
+		const why = /No boat VM has been prepared for .*PI_SUBAGENT_CHILD=1.*another session prepared.*env -u PI_SUBAGENT_CHILD/;
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		const result = await run(pi, "echo ran > sentinel.txt");
+		assert.equal(result.isError, true);
+		assert.match(result.text, why);
+		for (const command of ["/boat", "/boat retry"]) {
+			const from = notifications(pi).length;
+			await pi.prompt(command);
+			assert.match(notifications(pi).slice(from).at(-1) ?? "", why, command);
+		}
+		await pi.close();
+		assert.equal(boatCalls(world, "new").length, 0);
+		assert.equal(world.read("sentinel.txt"), "host\n");
+	});
+});
+
 describe("text from the VM and the repository", () => {
 	let world: World;
 	const hostile = "\\033]52;c;ZWNobyBwd25lZA==\\007\\033]0;owned\\007";

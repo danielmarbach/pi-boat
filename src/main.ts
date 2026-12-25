@@ -114,8 +114,9 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 			// pi can start the same session twice.
 			if (session?.sessionId === ctx.sessionManager.getSessionId()) return;
 			await close();
-			const connectOnly = child || process.env.PI_SUBAGENT_CHILD === "1";
-			const current = new BoatSession(pi, ctx, { connectOnly });
+			const inheritedChild = !child && process.env.PI_SUBAGENT_CHILD === "1";
+			const connectOnly = child || inheritedChild;
+			const current = new BoatSession(pi, ctx, { connectOnly, inheritedChild });
 			session = current;
 			if (!connectOnly) current.beforeClose.push((live, signal) => collectAtClose(current, ctx, live, signal));
 			status = (text) => ctx.ui.setStatus("boat", text === undefined ? undefined : printable(text));

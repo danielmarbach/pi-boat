@@ -379,6 +379,7 @@ It forgets the VM only after boat confirms it is gone. Commits you didn't delive
 | `not signed in, or your session expired` | `boat login` |
 | `boat new: ...` | boat refused to create a VM, for instance because of a limit of your plan. `boat limits` |
 | `boat ... could not be run` | Install the `boat` CLI and put it on your `PATH` |
+| `No boat VM has been prepared for ... This pi was started from a pi-subagents child (PI_SUBAGENT_CHILD=1)` | Start `pi --boat` from a normal terminal, or with `env -u PI_SUBAGENT_CHILD`. A pi with this variable only uses a VM that another session prepared |
 | `VM bx_... is stopped. Run /boat retry.` | `/boat retry` resumes it |
 | `boat does not know the VM ... of this repository` | It was deleted, or boat is signed in to another account. In the second case the old VM still exists there: delete it with `boat delete <id>` from that account. Commits you didn't deliver stay in the ref the message names |
 | `Nothing is uploaded to VM ...` | boat reports monitoring on, or a VM others in your organization can use. `/boat rm`, then check your boat settings |

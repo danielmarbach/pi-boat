@@ -99,6 +99,8 @@ describe("pi-subagents children", () => {
 		const [refused] = await pi.run(["subagent", { agent: "delegate", task: task(["bash", { command: "echo ran > orphan.txt" }]), async: false }]);
 		assert.equal(refused?.isError, true);
 		assert.match(refused?.text ?? "", /No boat VM has been prepared/);
+		// The child extension's sessions are children by design: the advice for a stray variable doesn't fit.
+		assert.doesNotMatch(refused?.text ?? "", /env -u/);
 		await pi.close();
 		assert.equal(world.read("orphan.txt"), undefined);
 	});

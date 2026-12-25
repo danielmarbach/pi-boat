@@ -32,14 +32,19 @@ export interface LiveVm {
 
 type State = { kind: "preparing" } | ({ kind: "ready" } & LiveVm) | { kind: "failed"; reason: string };
 
+// Why a pi that nobody meant to be a child only connects: it inherited the variable.
+const INHERITED_CHILD =
+	". This pi was started from a pi-subagents child (PI_SUBAGENT_CHILD=1), so it only uses a VM that another session " +
+	"prepared. Start pi --boat from a normal terminal, or with env -u PI_SUBAGENT_CHILD.";
+
 // Which session of this process prepared a repository's VM; sessions of the same process that join it only connect.
 const OWNERS: Map<string, string> = ((globalThis as Record<symbol, unknown>)[Symbol.for("pi-boat.owners")] ??=
 	new Map()) as Map<string, string>;
 
 /** Connect to the VM that was prepared for the repository; nothing is created, resumed or uploaded. */
-export async function connectRepo(cli: BoatCli, agentDir: string, repoPath: string): Promise<LiveVm> {
+export async function connectRepo(cli: BoatCli, agentDir: string, repoPath: string, hint = ""): Promise<LiveVm> {
 	const binding = await readRecord(agentDir, repoPath);
-	if (!isBinding(binding)) throw new Error(`No boat VM has been prepared for ${repoPath}`);
+	if (!isBinding(binding)) throw new Error(`No boat VM has been prepared for ${repoPath}${hint}`);
 	return { link: new VmLink(cli, binding), binding };
 }
 
@@ -62,6 +67,7 @@ export class BoatSession {
 	readonly #pi: ExtensionAPI;
 	readonly #ctx: ExtensionContext;
 	readonly #connectOnly: boolean;
+	readonly #hint: string;
 	#abort = new AbortController();
 	#precondition: () => void = () => {};
 	#state: State = { kind: "preparing" };
@@ -70,10 +76,11 @@ export class BoatSession {
 	#stopLease: (() => void) | undefined;
 	#ownedRepo: string | undefined;
 
-	constructor(pi: ExtensionAPI, ctx: ExtensionContext, options: { connectOnly: boolean }) {
+	constructor(pi: ExtensionAPI, ctx: ExtensionContext, options: { connectOnly: boolean; inheritedChild?: boolean }) {
 		this.#pi = pi;
 		this.#ctx = ctx;
 		this.#connectOnly = options.connectOnly;
+		this.#hint = options.inheritedChild ? INHERITED_CHILD : "";
 		this.sessionId = ctx.sessionManager.getSessionId();
 	}
 
@@ -145,7 +152,7 @@ export class BoatSession {
 	async withVm<T>(run: (vm: LiveVm) => Promise<T>): Promise<T> {
 		await this.#prepared;
 		const { repoPath, record } = await this.record();
-		if (!isBinding(record)) throw new Error(`No boat VM has been prepared for ${repoPath}`);
+		if (!isBinding(record)) throw new Error(`No boat VM has been prepared for ${repoPath}${this.#hint}`);
 		const live = this.live();
 		if (live?.binding.vmId === record.vmId && (await this.#running(record.vmId))) {
 			return run({ link: live.link, binding: record });
@@ -271,7 +278,7 @@ export class BoatSession {
 
 	async #connect(root: string | undefined): Promise<void> {
 		if (root === undefined) throw new Error(`Not a git repository: ${this.#ctx.cwd}`);
-		const live = await connectRepo(this.cli, this.agentDir, root);
+		const live = await connectRepo(this.cli, this.agentDir, root, this.#hint);
 		this.#exclude = live.binding.exclude;
 		await this.cli.extend(live.binding.vmId, live.binding.leaseMinutes * 60);
 		this.#becomeReady(live);
