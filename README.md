@@ -97,7 +97,7 @@ A session started with `--boat` stays a boat session: resuming it, `/new` and fo
 
 | Command | What it does |
 |---|---|
-| `/boat` or `/boat status` | The VM, its state, the uploaded commit, how many commits wait for delivery, and the commands that still run in the VM or ended unseen. It never resumes a stopped VM |
+| `/boat` or `/boat status` | The VM, its state, the uploaded commit, how many commits wait for delivery, what `boat/<branch>` has that your branch doesn't, what of your branch is not uploaded yet, and the commands that still run in the VM or ended unseen. It never resumes a stopped VM |
 | `/boat retry` | Prepare or reconnect again, for instance after the VM was stopped |
 | `/boat deliver` | Get the VM's commits back |
 | `/boat rm` | Delete the VM |

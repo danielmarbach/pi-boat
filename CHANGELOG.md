@@ -34,7 +34,8 @@ pi-boat — what changed for them, not how it was implemented internally.
   verifies each one. With `commit.gpgsign=false` and a key configured, it asks. It never merges or pushes, and
   offers to fast-forward your branch when that is possible. After that the VM goes on from the delivered commits;
   uncommitted work in the VM stays.
-- The VM's commits are collected when a session ends, and `/boat status` says how many wait for delivery.
+- The VM's commits are collected when a session ends, and `/boat status` says how many wait for delivery, what
+  `boat/<branch>` has that your branch doesn't, and how many of your commits are not uploaded yet.
 - `/boat rm` deletes the VM. It asks first when something would be lost: running commands, uncommitted files, other
   branches, a detached `HEAD`, stashes, undelivered commits, or a VM, or its running commands, that it can't check.
   It forgets the VM only after boat confirms that it is gone.

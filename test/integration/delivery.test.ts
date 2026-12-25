@@ -200,3 +200,46 @@ describe("delivery without the fast-forward", () => {
 		await pi.close();
 	});
 });
+
+describe("what /boat status says about the branches", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start({ signing: true });
+	});
+	after(async () => {
+		await world.close();
+	});
+
+	const status = async (pi: PiRpc) => {
+		await pi.prompt("/boat");
+		return notifications(pi).at(-1) ?? "";
+	};
+
+	test("commits that are not uploaded yet, and a delivery that is not merged", async () => {
+		const pi = start(world);
+		await bash(pi, "true");
+		assert.doesNotMatch(await status(pi), /not uploaded|does not have/);
+		world.commit({ "host.txt": "later\n" });
+		assert.match(await status(pi), /\n1 commit of main not uploaded yet: the next start or \/boat retry uploads them/);
+
+		// A pi that only connects uploads nothing, so it doesn't say it will.
+		world.env.PI_SUBAGENT_CHILD = "1";
+		const joined = world.pi();
+		delete world.env.PI_SUBAGENT_CHILD;
+		await bash(joined, "true");
+		assert.match(await status(joined), /\n1 commit of main not uploaded yet(\n|$)/);
+		await joined.close();
+
+		await pi.prompt("/boat retry");
+		assert.doesNotMatch(notifications(pi).at(-1) ?? "", /not uploaded/);
+		assert.equal(world.inVm("cat host.txt"), "later\n");
+
+		await work(pi, "one");
+		pi.confirm = false;
+		await deliver(pi);
+		assert.match(await status(pi), /No commits waiting for delivery\nboat\/main has 1 commit that main does not have: git merge boat\/main/);
+		world.git("merge", "-q", "--ff-only", "boat/main");
+		assert.doesNotMatch(await status(pi), /does not have/);
+		await pi.close();
+	});
+});

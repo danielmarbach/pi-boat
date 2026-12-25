@@ -1,5 +1,6 @@
 // What `/boat` does with the commits of the VM.
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { Binding } from "./binding.ts";
 import { uploadRefusal } from "./boat-cli.ts";
 import { commitsWithDiffs, diffStat, printable, readRange, riskyPaths } from "./commits.ts";
 import {
@@ -14,7 +15,7 @@ import {
 	writeMap,
 } from "./deliver.ts";
 import { leftoverLines } from "./leftovers.ts";
-import { isAncestor } from "./repo.ts";
+import { git, isAncestor } from "./repo.ts";
 import type { BoatSession, LiveVm } from "./session.ts";
 import { adoptDelivered, collect } from "./vm-commits.ts";
 
@@ -41,11 +42,31 @@ async function collectOpen(session: BoatSession, { link, binding }: LiveVm, sign
 
 const waiting = (count: number) => `${commits(count)} of the VM not delivered yet: /boat deliver`;
 
+/** What this repository has that the branch, or the VM, doesn't have yet. */
+async function hostLines({ repoPath, branch, baseCommit }: Binding, uploads: boolean): Promise<string[]> {
+	// A range with a branch that doesn't exist has nothing in it.
+	const count = (range: string) => git(repoPath, ["rev-list", "--count", range, "--"]).then(Number, () => 0);
+	const target = deliveryBranch(branch);
+	const unmerged = await count(`refs/heads/${branch}..refs/heads/${target}`);
+	const unsent = await count(`${baseCommit}..refs/heads/${branch}`);
+	return [
+		...(unmerged > 0 ? [`${target} has ${commits(unmerged)} that ${branch} does not have: git merge ${target}`] : []),
+		...(unsent > 0
+			? [`${commits(unsent)} of ${branch} not uploaded yet${uploads ? ": the next start or /boat retry uploads them" : ""}`]
+			: []),
+	];
+}
+
 export async function statusReport(session: BoatSession): Promise<string> {
 	const text = await session.status();
-	if (!session.live()) return text;
+	const live = session.live();
+	if (!live) return text;
+	const host = await hostLines(live.binding, session.prepares);
 	const vm = await session.runningVm();
-	if (!vm) return `${text}\nboat does not report the VM as running, so its commits were not collected; /boat deliver resumes it.`;
+	if (!vm) {
+		const stopped = "boat does not report the VM as running, so its commits were not collected; /boat deliver resumes it.";
+		return [text, stopped, ...host].join("\n");
+	}
 	const open = await collectOpen(session, vm).then(
 		(count) => (count > 0 ? waiting(count) : "No commits waiting for delivery"),
 		(error: Error) => `The VM's commits could not be collected: ${error.message}`,
@@ -57,7 +78,7 @@ export async function statusReport(session: BoatSession): Promise<string> {
 				: [],
 		(error: Error) => [`The commands in the VM could not be listed: ${error.message}`],
 	);
-	return [text, open, ...commands].join("\n");
+	return [text, open, ...host, ...commands].join("\n");
 }
 
 /** At the end of a session, so that the commits are on the host even if the VM is not reachable later. */

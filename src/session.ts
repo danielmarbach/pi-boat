@@ -81,6 +81,7 @@ export class BoatSession {
 	#exclude: string[] = DEFAULT_EXCLUDE;
 	#stopLease: (() => void) | undefined;
 	#ownedRepo: string | undefined;
+	#prepares = false;
 	/** Commands of the VM the user and the agent were told about. */
 	readonly #told = new Set<string>();
 	/** Ended ones among them that no request to the model has carried yet. */
@@ -136,6 +137,11 @@ export class BoatSession {
 
 	get failure(): string | undefined {
 		return this.#state.kind === "failed" ? this.#state.reason : undefined;
+	}
+
+	/** Whether this session prepares the VM and uploads to it, rather than joining what another one prepared. */
+	get prepares(): boolean {
+		return this.#prepares;
 	}
 
 	/** Tool name patterns that are blocked. */
@@ -280,7 +286,8 @@ export class BoatSession {
 		this.#status("boat: preparing");
 		const root = await repoRoot(this.#ctx.cwd);
 		const owner = root === undefined ? undefined : OWNERS.get(root);
-		if (this.#connectOnly || (owner !== undefined && owner !== this.sessionId)) {
+		this.#prepares = !this.#connectOnly && (owner === undefined || owner === this.sessionId);
+		if (!this.#prepares) {
 			await this.#connect(root);
 			return;
 		}
