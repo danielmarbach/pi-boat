@@ -52,7 +52,7 @@ GitHub release from the matching `CHANGELOG.md` section, and closes the mileston
 
 ## Pull requests
 
-`main` is protected: every change needs a pull request and a green `build-and-test`. Pull requests are squashed, so the
+`main` is protected: every change needs a pull request and a green `build-and-test` on both Node versions. Pull requests are squashed, so the
 title becomes the commit message on `main`.
 
 ## Safety rules

@@ -19,7 +19,7 @@ before you rely on it.
 On your machine (macOS or Linux; Windows is not supported):
 
 - pi 1.11.0 or newer
-- Node.js 24 or newer
+- Node.js 22.19 or newer, as pi itself
 - git 2.34 or newer
 - OpenSSH (`ssh` and `ssh-keygen`)
 - the `boat` CLI, signed in, and a boat account
