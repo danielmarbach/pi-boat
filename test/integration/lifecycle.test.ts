@@ -412,6 +412,60 @@ describe("a VM that boat reports as stopped although it still runs", () => {
 	});
 });
 
+describe("a VM that still answers although boat reports it as stopped", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start();
+	});
+	after(async () => {
+		await world.close();
+	});
+	const report = (state: string) =>
+		world.boat.update((boat) => {
+			boat.sandboxes.bx_test0001!.state = state;
+		});
+
+	test("gets no new work until /boat retry resumed it", async () => {
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "echo before > before");
+		report("stopped");
+		await delay(2_500);
+		await assert.rejects(pi.bash("echo typed > typed"), /VM bx_test0001 is stopped, so nothing was run\. Run \/boat retry\./);
+		assert.match((await run(pi, "echo agent > agent")).text, /VM bx_test0001 is stopped.*\/boat retry/);
+		assert.equal(world.inVm("ls typed agent 2>/dev/null || true"), "");
+		await pi.prompt("/boat retry");
+		assert.equal((await run(pi, "cat before")).text, "before\n");
+		await pi.close();
+	});
+
+	test("says so when it was reported during a command", async () => {
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "true");
+		await pi.send({ type: "prompt", message: script(["bash", { command: "echo begun > begun; sleep 5; echo finished" }]) });
+		const settled = pi.events.length;
+		for (let i = 0; i < 100 && world.inVm("cat begun 2>/dev/null || true") === ""; i++) await delay(100);
+		report("stopped");
+		await pi.waitFor((event) => event.type === "agent_settled", settled);
+		assert.match(JSON.stringify(world.contexts().at(-1)?.messages.at(-1)), /finished.*VM bx_test0001 is stopped\. It was stopped while this ran/);
+		report("ready");
+		await pi.close();
+	});
+
+	test("goes on working when boat can't be asked", async () => {
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "true");
+		world.boat.update((boat) => {
+			boat.fail.info = { error: "no route", code: "network", status: 503 };
+		});
+		await delay(2_500);
+		assert.equal((await run(pi, "echo works")).text, "works\n");
+		world.boat.update((boat) => {
+			boat.fail = {};
+		});
+		await pi.close();
+	});
+});
+
 describe("a command that refuses without a UI", () => {
 	let world: World;
 	before(async () => {
@@ -553,6 +607,19 @@ describe("commands that outlive pi", () => {
 		await last.close();
 	});
 
+	test("are not the ones whose follower was killed with them", async () => {
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "true");
+		await pi.send({ type: "prompt", message: script(["bash", { command: "echo victim > victim; sleep 777" }]) });
+		const settled = pi.events.length;
+		await until(() => world.inVm("cat victim 2>/dev/null || true") === "victim\n", "the command to start");
+		world.inVm("pkill -KILL -f 'sleep [7]77' || true");
+		await pi.waitFor((event) => event.type === "agent_settled", settled);
+		assert.match(JSON.stringify(world.contexts().at(-1)?.messages.at(-1)), /job is lost/);
+		assert.doesNotMatch(await status(pi), /victim/);
+		await pi.close();
+	});
+
 	test("a setup script that failed is not one of them", async () => {
 		world.commit({ ".pi/boat.json": JSON.stringify({ setup: "setup.sh" }), "setup.sh": "exit 1\n" });
 		world.inVm("rm -rf up go again");
@@ -596,6 +663,7 @@ describe("a pi that inherited PI_SUBAGENT_CHILD", () => {
 		const result = await run(pi, "echo ran > sentinel.txt");
 		assert.equal(result.isError, true);
 		assert.match(result.text, why);
+		assert.doesNotMatch(result.text, /boat retry/);
 		for (const command of ["/boat", "/boat retry"]) {
 			const from = notifications(pi).length;
 			await pi.prompt(command);

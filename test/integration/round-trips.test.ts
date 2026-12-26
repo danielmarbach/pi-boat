@@ -37,7 +37,7 @@ describe("requests a tool call costs", () => {
 
 	const call = async (name: string, params: object) => {
 		const tools = boatTools(
-			{ link: async () => link, skills: () => [], autoResizeImages: () => true, status: () => {} },
+			{ link: async () => link, stopped: async () => undefined, skills: () => [], autoResizeImages: () => true, status: () => {} },
 			"/home/user",
 		);
 		const tool = tools.find((candidate) => candidate.name === name);

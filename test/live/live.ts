@@ -198,7 +198,14 @@ try {
 			assert.ok(attempt < 90, "the VM did not stop");
 			await delay(2_000);
 		}
+		// The machine can go on answering for minutes.
+		for (const wait of [0, 45_000, 45_000]) {
+			await delay(wait);
+			await assert.rejects(pi.bash("echo late >> late.txt"), /is stopped, so nothing was run/);
+			await assert.rejects(bash(pi, "echo late >> late.txt"), /is stopped, so nothing was run/);
+		}
 		await pi.prompt("/boat retry");
+		assert.equal(await bash(pi, "ls late.txt 2>/dev/null || echo none"), "none\n");
 		assert.equal(await bash(pi, "cat new.txt"), "one\nthree\n");
 	});
 

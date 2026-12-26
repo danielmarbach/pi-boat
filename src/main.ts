@@ -47,8 +47,9 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 	const host: ToolHost = {
 		link: async () => {
 			if (!session) throw new Error("pi-boat is not running");
-			return (await session.ready()).link;
+			return (await session.usable()).link;
 		},
+		stopped: async () => session?.stopped(),
 		skills: () => skills,
 		autoResizeImages: () => pi.getSettings().images?.autoResize ?? true,
 		status: (text) => status(text),
@@ -152,7 +153,7 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 
 		userBash(event) {
 			if (!session) return failed("pi-boat is not running, nothing runs on your machine instead");
-			if (session.failure !== undefined) return failed(`pi-boat is not ready: ${session.failure} (/boat retry tries again)`);
+			if (session.failure !== undefined) return failed(session.notReady(session.failure));
 			return { operations: userBashOperations(host, event.command) };
 		},
 	};

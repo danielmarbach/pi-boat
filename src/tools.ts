@@ -24,8 +24,10 @@ import type { VmLink } from "./link.ts";
 import { editOperations, findOperations, type LoadedSkill, lsOperations, readOperations, writeOperations } from "./vm-operations.ts";
 
 export interface ToolHost {
-	/** The VM, waiting for it to be prepared. */
+	/** The VM, waiting for it to be prepared; throws when boat reports it as stopped. */
 	link(): Promise<VmLink>;
+	/** What boat says when the VM is stopped by now. */
+	stopped(): Promise<string | undefined>;
 	/** The skills pi loaded for this session. */
 	skills(): readonly LoadedSkill[];
 	autoResizeImages(): boolean;
@@ -54,6 +56,10 @@ async function runCommand(host: ToolHost, command: string, cwd: string, options:
 		...(options.signal ? { signal: options.signal } : {}),
 		...(options.timeout === undefined ? {} : { timeoutSeconds: options.timeout }),
 	});
+	const stopped = await host.stopped();
+	if (stopped !== undefined) {
+		options.onData(Buffer.from(`\n[pi-boat: ${printable(stopped)}. It was stopped while this ran, so its work may be lost. Run /boat retry.]\n`));
+	}
 	if (result.truncated) options.onData(Buffer.from(LOG_DROPPED));
 	if (result.exitCode === 127 && /(?:^|[\s;&|(`])tgrep\s/.test(command)) options.onData(Buffer.from(TGREP_HINT));
 	return result;

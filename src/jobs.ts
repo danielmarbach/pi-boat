@@ -45,6 +45,9 @@ export class JobLostError extends Error {
 	override name = "JobLostError";
 }
 
+/** The supervisor ended without saying how the job stands. */
+class SupervisorError extends Error {}
+
 export class OutputLimitError extends Error {
 	override name = "OutputLimitError";
 }
@@ -244,6 +247,7 @@ export class JobClient {
 		let offset = 0;
 		let logPath: string | undefined;
 		let attempt = 0;
+		let supervisorFailures = 0;
 		let reconnecting = false;
 		let cancel: AbortSignal | undefined;
 
@@ -298,6 +302,8 @@ export class JobClient {
 			} catch (error) {
 				if (flood.signal.aborted) return this.#stopFlood(jobId, offset);
 				if (!cancel && signal.aborted) continue;
+				// Somebody in the VM killed what follows the job, perhaps together with the job: ask again how it stands.
+				if (error instanceof SupervisorError && logPath !== undefined && supervisorFailures++ < 3) continue;
 				if (!(error instanceof VmConnectionError) && !cancel?.aborted) throw error;
 				const problem = await this.#problem(cancel ?? signal);
 				if (cancel && (problem || cancel.aborted)) throw unconfirmed(problem?.message ?? "the VM can't be reached");
@@ -417,7 +423,7 @@ export class JobClient {
 			});
 			if (code === 0) return;
 			if (code !== NOT_INSTALLED || installed) {
-				throw new Error(`The job supervisor failed with exit code ${code}: ${(diagnostics + pending).trim()}`);
+				throw new SupervisorError(`The job supervisor failed with exit code ${code}: ${(diagnostics + pending).trim()}`);
 			}
 			await this.#install(signal);
 		}

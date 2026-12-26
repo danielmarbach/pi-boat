@@ -35,7 +35,7 @@ export function guardToolCall(
 	const subagent = name.startsWith("subagent");
 	if (!replaced && !subagent) return undefined;
 	const live = session.live();
-	if (!live) return block(`pi-boat is not ready: ${session.failure} (/boat retry tries again)`);
+	if (!live) return block(session.notReady(session.failure ?? "no VM"));
 	if (subagent) {
 		const refusal = subagentRefusal(name, event.input, cwd, live.binding.repoPath);
 		return refusal === undefined ? undefined : block(refusal);

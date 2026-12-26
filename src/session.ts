@@ -14,7 +14,7 @@ import {
 	withRepoLock,
 	writeRecord,
 } from "./binding.ts";
-import { BoatCli, STOPPED_STATES } from "./boat-cli.ts";
+import { BoatCli, STOPPED_STATES, vmProblem } from "./boat-cli.ts";
 import { printable } from "./commits.ts";
 import { type BoatConfig, DEFAULT_EXCLUDE, type LoadedConfig, loadConfig, matchesGlob } from "./config.ts";
 import type { LeftoverJob } from "./jobs.ts";
@@ -28,6 +28,8 @@ const LEASE_RENEWAL_MS = 10 * 60_000;
 const BEFORE_CLOSE_TIMEOUT_MS = 15_000;
 const GC_TIMEOUT_MS = 5_000;
 const LIST_TIMEOUT_MS = 10_000;
+const CHECK_TIMEOUT_MS = 3_000;
+const CHECK_REUSED_MS = 2_000;
 const LEFTOVERS_MESSAGE = "boat-jobs";
 
 /** A connected VM and what the host recorded about it. */
@@ -93,6 +95,7 @@ export class BoatSession {
 	#stopLease: (() => void) | undefined;
 	#ownedRepo: string | undefined;
 	#prepares = false;
+	#check: { vmId: string; since: number; stopped: Promise<string | undefined> } | undefined;
 	/** Progress lines written to stderr, so that a step that repeats is written once. */
 	readonly #written = new Set<string>();
 	/** Commands of the VM the user and the agent were told about. */
@@ -114,6 +117,7 @@ export class BoatSession {
 		this.#abort = new AbortController();
 		this.#state = { kind: "preparing" };
 		this.#written.clear();
+		this.#check = undefined;
 		const signal = this.#abort.signal;
 		this.#prepared = this.#prepare(signal).catch((error: Error) => {
 			// Tool results and dialogs show the reason, and it can carry what the VM or the project's files said.
@@ -142,7 +146,34 @@ export class BoatSession {
 		await this.#prepared;
 		if (this.#state.kind === "ready") return this.#state;
 		const reason = this.#state.kind === "failed" ? this.#state.reason : "pi-boat is preparing again";
-		throw new Error(`pi-boat is not ready: ${reason} (/boat retry tries again)`);
+		throw new Error(this.notReady(reason));
+	}
+
+	/** `ready`, for new work: a VM that boat stopped can still answer for minutes, but what it does then may be lost. */
+	async usable(): Promise<LiveVm> {
+		const live = await this.ready();
+		const stopped = await this.stopped();
+		if (stopped !== undefined) throw new Error(`${stopped}, so nothing was run. Run /boat retry.`);
+		return live;
+	}
+
+	/** What boat says when the session's VM is stopped or gone; not knowing counts as running. */
+	async stopped(): Promise<string | undefined> {
+		const vmId = this.live()?.binding.vmId;
+		if (vmId === undefined) return undefined;
+		if (this.#check?.vmId !== vmId || Date.now() - this.#check.since > CHECK_REUSED_MS) {
+			const stopped = vmProblem(this.cli, vmId, AbortSignal.timeout(CHECK_TIMEOUT_MS)).then(
+				(problem) => (problem && problem.kind !== "unauthorized" ? problem.message : undefined),
+				() => undefined,
+			);
+			this.#check = { vmId, since: Date.now(), stopped };
+		}
+		return this.#check.stopped;
+	}
+
+	notReady(reason: string): string {
+		const retry = this.#hint !== "" && reason.endsWith(this.#hint) ? "" : " (/boat retry tries again)";
+		return `pi-boat is not ready: ${reason}${retry}`;
 	}
 
 	live(): LiveVm | undefined {
@@ -242,7 +273,7 @@ export class BoatSession {
 	async status(): Promise<string> {
 		const state = this.#state;
 		if (state.kind === "preparing") return "pi-boat: preparing the VM";
-		if (state.kind === "failed") return `pi-boat is not ready: ${state.reason}\n/boat retry tries again.`;
+		if (state.kind === "failed") return this.notReady(state.reason);
 		const { binding } = state;
 		const vm = await this.cli.info(binding.vmId).then(
 			(sandbox) => sandbox.state,

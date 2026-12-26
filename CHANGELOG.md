@@ -10,6 +10,14 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
 
+### Fixed
+
+- A VM that boat reports as stopped gets no new work until `/boat retry`. Until now it could still run commands for
+  minutes, without a warning. When a VM is stopped while a command runs, the result says so.
+- When something in the VM kills both a command and what follows it, such as `pkill -f`, the agent is told that the
+  command is lost, and `/boat status` no longer lists it.
+- A pi started with `PI_SUBAGENT_CHILD=1` no longer suggests `/boat retry` when that can't help.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

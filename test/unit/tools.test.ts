@@ -9,6 +9,7 @@ import { imageMimeType } from "../../src/vm-operations.ts";
 
 const host: ToolHost = {
 	link: () => Promise.reject(new Error("no VM in this test")),
+	stopped: () => Promise.resolve(undefined),
 	skills: () => [],
 	autoResizeImages: () => true,
 	status: () => {},
