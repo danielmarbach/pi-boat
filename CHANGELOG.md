@@ -10,6 +10,11 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
 
+### Changed
+
+- Runs on Node.js 22.19 and newer, as pi does. Until now it asked for Node.js 24.
+- Uses version 1.12.0 of pi's library for remote execution.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
