@@ -10,6 +10,8 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
 ### Added
 
 - `/boat init` prepares a repository before there is a VM. In a normal pi session, the agent reads the repository and
