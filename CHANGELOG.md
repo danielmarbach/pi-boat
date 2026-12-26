@@ -10,6 +10,8 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
 ### Fixed
 
 - A VM that boat reports as stopped gets no new work until `/boat retry`. Until now it could still run commands for

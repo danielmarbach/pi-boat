@@ -1,6 +1,6 @@
 {
   "name": "@danielmarbach/pi-boat",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Run pi's tools in a disposable remote VM while pi stays on your machine",
   "keywords": [
     "pi-package",
