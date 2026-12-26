@@ -42,11 +42,18 @@ Nothing cuts the changelog automatically, so prepare the release by hand:
    `packages[""].version`).
 2. Move the `[Unreleased]` entries in `CHANGELOG.md` under a new `## [x.y.z] - YYYY-MM-DD`
    heading, leaving `[Unreleased]` empty at the top.
-3. Commit, then push a `vx.y.z` tag that matches the version.
+3. Open a pull request with this change, `Release x.y.z`, and create the milestone `vx.y.z` if there is none.
+4. Once it is merged and CI on `main` is green, push a `vx.y.z` tag for that commit of `main`. Publishing to npm can't
+   be undone, so an agent asks before it pushes a tag.
 
 Pushing the tag triggers [`.github/workflows/publish.yml`](./.github/workflows/publish.yml),
 which verifies the tag matches `package.json`, runs typecheck/tests, publishes to npm, creates a
 GitHub release from the matching `CHANGELOG.md` section, and closes the milestone titled `vx.y.z`.
+
+## Pull requests
+
+`main` is protected: every change needs a pull request and a green `build-and-test`. Pull requests are squashed, so the
+title becomes the commit message on `main`.
 
 ## Safety rules
 
