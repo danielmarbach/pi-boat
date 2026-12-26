@@ -154,7 +154,7 @@ describe("a setup script that fails at the first start", () => {
 	let world: World;
 	const BROKEN = "echo one >> ~/runs\necho 'no such thing: frob' >&2\nexit 7\n";
 	before(async () => {
-		world = await World.start({ config: { setup: ".boat/setup.sh" }, files: { ".boat/setup.sh": BROKEN } });
+		world = await World.start({ signing: true, config: { setup: ".boat/setup.sh" }, files: { ".boat/setup.sh": BROKEN } });
 	});
 	after(async () => {
 		await world.close();
@@ -174,7 +174,7 @@ describe("a setup script that fails at the first start", () => {
 		assert.match(request, /setup script of this repository failed.*fix `\.boat\/setup\.sh`.*no such thing: frob/);
 		const [works] = await pi.run(["bash", { command: "echo 'echo two >> ~/runs' > .boat/setup.sh; git commit -qam fix; cat ~/runs" }]);
 		assert.equal(works?.text, "one\none\n");
-		pi.selections.push("Deliver", "Deliver unsigned");
+		pi.selections.push("Deliver");
 		await pi.prompt("/boat deliver");
 		assert.equal(world.read(".boat/setup.sh"), "echo two >> ~/runs\n");
 		await pi.close();

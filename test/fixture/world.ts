@@ -59,6 +59,9 @@ export class World {
 		}
 		this.boat = installFakeBoat(directory);
 		const docker = execFileSync("sh", ["-c", "command -v docker"], { encoding: "utf8" }).trim();
+		// Git on macOS makes up an identity from the account, on Linux it refuses.
+		const gitconfig = path.join(directory, "gitconfig");
+		writeFileSync(gitconfig, "[user]\n\tuseConfigOnly = true\n");
 		// Nothing of the surrounding environment, so that a pi session running the tests can't leak into them.
 		this.env = {
 			PATH: [path.dirname(this.boat.command), path.dirname(process.execPath), path.dirname(docker), "/usr/bin", "/bin"].join(":"),
@@ -67,7 +70,7 @@ export class World {
 			PI_CODING_AGENT_DIR: this.agentDir,
 			PI_OFFLINE: "1",
 			PI_BOAT_TEST_DUMP: this.dump,
-			GIT_CONFIG_GLOBAL: "/dev/null",
+			GIT_CONFIG_GLOBAL: gitconfig,
 			GIT_CONFIG_NOSYSTEM: "1",
 			DOCKER_CONFIG: process.env.DOCKER_CONFIG ?? path.join(homedir(), ".docker"),
 			...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
