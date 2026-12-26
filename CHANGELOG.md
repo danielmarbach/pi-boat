@@ -10,6 +10,18 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
 
+### Added
+
+- `/boat init` prepares a repository before there is a VM. In a normal pi session, the agent reads the repository and
+  proposes a setup script and, if needed, a Compose file. You see them before pi-boat writes and commits them. Text after
+  the command is passed on to the agent. In a boat session, the agent writes and tests the setup in the VM instead.
+- When a setup script fails, pi-boat offers to let the agent repair it in the VM, instead of only blocking the tools.
+- pi-boat mentions `/boat init` when it creates a VM for a repository without `.pi/boat.json`.
+
+### Changed
+
+- `/boat` is also there in sessions without `--boat`, for `/boat init` and to say how to start a boat session.
+
 ## [0.1.1] - 2026-12-26
 
 ### Fixed

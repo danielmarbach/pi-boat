@@ -21,6 +21,7 @@ import type { LeftoverJob } from "./jobs.ts";
 import { LISTED_LEFTOVERS, leftoverLines } from "./leftovers.ts";
 import { VmLink } from "./link.ts";
 import { provision, reconnect } from "./provision.ts";
+import { repairTask } from "./prompts.ts";
 import { committedFile, inspectRepo, type Repo, repoRoot } from "./repo.ts";
 import { ownFolder, planSkillUpload, type SkillUpload, uploadCode, uploadSkill } from "./upload.ts";
 
@@ -48,6 +49,13 @@ const jobKey = (job: LeftoverJob) => `${job.id} ${job.how}`;
 /** What such a message said about which command. */
 const toldJobs = (message: CustomMessage): string[] =>
 	message.customType === LEFTOVERS_MESSAGE ? ((message.details as { jobs?: string[] } | undefined)?.jobs ?? []) : [];
+
+/** What the setup script printed at its end, and how it ended. */
+interface SetupFailure {
+	script: string;
+	how: string;
+	output: string;
+}
 
 type State = { kind: "preparing" } | ({ kind: "ready" } & LiveVm) | { kind: "failed"; reason: string };
 
@@ -349,7 +357,8 @@ export class BoatSession {
 
 		this.#ownedRepo = repo.root;
 		OWNERS.set(repo.root, this.sessionId);
-		await withRepoLock(this.agentDir, repo.root, signal, () => this.#provisionAndUpload(repo, config, setup, skills, signal));
+		const broken = await withRepoLock(this.agentDir, repo.root, signal, () => this.#provisionAndUpload(repo, config, setup, skills, signal));
+		if (broken) await this.#offerRepair(broken.live, broken.failure, signal);
 		const live = this.live();
 		if (live) await this.#tellLeftovers(live.link, signal);
 	}
@@ -403,7 +412,7 @@ export class BoatSession {
 		setup: string | undefined,
 		skills: SkillUpload[],
 		signal: AbortSignal,
-	): Promise<void> {
+	): Promise<{ live: LiveVm; failure: SetupFailure } | undefined> {
 		const record = await readRecord(this.agentDir, repo.root);
 		const previous = isBinding(record) ? record : undefined;
 		if (previous && previous.branch !== repo.branch) {
@@ -444,13 +453,24 @@ export class BoatSession {
 			if (setup !== undefined && config.setup !== undefined) {
 				const hash = createHash("sha256").update(setup).digest("hex");
 				if (hash !== binding.setupHash) {
-					await this.#setup(link, repo.root, config.setup, signal);
+					// Forgotten first, so that a script that fails runs again at the next start.
+					binding.setupHash = undefined;
+					const failure = await this.#setup(link, repo.root, config.setup, signal);
+					if (failure) {
+						if (!this.#ctx.hasUI) throw setupError(failure);
+						await writeRecord(this.agentDir, binding);
+						return { live: { link, binding }, failure };
+					}
 					binding.setupHash = hash;
 				}
 			}
 			signal.throwIfAborted();
 			await writeRecord(this.agentDir, binding);
 			this.#becomeReady({ link, binding }, false);
+			if (!same && this.#ctx.hasUI && !existsSync(path.join(repo.root, ".pi", "boat.json"))) {
+				this.#ctx.ui.notify("pi-boat: this repository has no setup script for its VM. /boat init has the agent write and test one.", "info");
+			}
+			return undefined;
 		} catch (error) {
 			this.#stopLease?.();
 			// What ran during this preparation, such as the setup script, was read here.
@@ -470,7 +490,7 @@ export class BoatSession {
 		link.jobs.gc().catch(() => {});
 	}
 
-	async #setup(link: VmLink, cwd: string, script: string, signal: AbortSignal): Promise<void> {
+	async #setup(link: VmLink, cwd: string, script: string, signal: AbortSignal): Promise<SetupFailure | undefined> {
 		this.#status(`boat: running ${script}`);
 		let output = "";
 		const result = await link.jobs.run({
@@ -481,10 +501,25 @@ export class BoatSession {
 				output = (output + bytes.toString("utf8")).slice(-4000);
 			},
 		});
-		if (result.reason !== "exit" || result.exitCode !== 0) {
-			const how = result.reason === "exit" ? `failed with exit code ${result.exitCode}` : `was ${result.reason}`;
-			throw new Error(`The setup script ${script} ${how}:\n${output.trim()}`);
+		if (result.reason === "exit" && result.exitCode === 0) return undefined;
+		signal.throwIfAborted();
+		const how = result.reason === "exit" ? `failed with exit code ${result.exitCode}` : `was ${result.reason}`;
+		return { script, how, output: output.trim() };
+	}
+
+	/** Without a working setup the tools stay blocked, unless the user lets the agent repair it in the VM. */
+	async #offerRepair({ link, binding }: LiveVm, failure: SetupFailure, signal: AbortSignal): Promise<void> {
+		this.#say(`pi-boat: ${setupError(failure).message}`, "error");
+		const question = `The setup script ${printable(failure.script)} ${failure.how}. Let the agent repair it in the VM?`;
+		const choice = await this.#ctx.ui.select(question, ["Repair it", "Keep the tools blocked"], { signal }).catch(() => undefined);
+		if (choice !== "Repair it" || signal.aborted) {
+			this.#stopLease?.();
+			await link.jobs.gc({ signal: AbortSignal.timeout(GC_TIMEOUT_MS) }).catch(() => {});
+			await link.close();
+			throw setupError(failure);
 		}
+		this.#becomeReady({ link, binding }, false);
+		this.#pi.sendUserMessage(repairTask(failure.script, printable(failure.output)), { deliverAs: "followUp" });
 	}
 
 	async #selectedSkills(config: BoatConfig, root: string): Promise<SkillUpload[]> {
@@ -594,6 +629,8 @@ function whyAsked(before: ApprovedParts | undefined, now: ApprovedParts, approve
 	const changed = before ? changedParts(before, now) : [];
 	return changed.length > 0 ? `changed since your last approval: ${changed.join(", ")}` : "something changed since your last approval";
 }
+
+const setupError = ({ script, how, output }: SetupFailure) => new Error(`The setup script ${script} ${how}:\n${output}`);
 
 async function within<T>(milliseconds: number, work: Promise<T>): Promise<T> {
 	let timer: NodeJS.Timeout | undefined;

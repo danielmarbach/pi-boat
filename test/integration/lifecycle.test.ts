@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PiRpc } from "../fixture/pi-rpc.ts";
@@ -463,6 +464,58 @@ describe("a VM that still answers although boat reports it as stopped", () => {
 			boat.fail = {};
 		});
 		await pi.close();
+	});
+});
+
+describe("/boat init", () => {
+	let world: World;
+	before(async () => {
+		world = await World.start();
+	});
+	after(async () => {
+		await world.close();
+	});
+	const file = async (pi: PiRpc) => (await pi.send({ type: "get_state" })).sessionFile;
+
+	test("gives the task and the user's notes to a new boat session, without the conversation so far", async () => {
+		const pi = world.pi(["--boat", "--boat-yes"]);
+		await run(pi, "echo earlier-talk");
+		const hints = () => notifications(pi).filter((message) => message.includes("/boat init has the agent")).length;
+		assert.equal(hints(), 1);
+		const before = await file(pi);
+		const from = pi.events.length;
+		await pi.prompt(`/boat init the tests need\n  a broker ${script(["bash", { command: "sleep 2; echo $HOME > made-by-init" }])}`);
+		assert.equal(pi.events.slice(from).some((event) => event.type === "agent_settled"), false);
+		await pi.waitFor((event) => event.type === "agent_settled", from);
+		const request = JSON.stringify(world.contexts().at(-1)?.messages);
+		assert.match(request, /Make this repository ready for pi-boat.*What I know about this repository.*the tests need\\n {2}a broker/);
+		assert.doesNotMatch(request, /earlier-talk/);
+		assert.equal(world.inVm("cat made-by-init"), "/home/user\n");
+		const after = await file(pi);
+		assert.notEqual(after, before);
+		assert.equal(JSON.parse(readFileSync(after as string, "utf8").split("\n", 1)[0]!).parentSession, before);
+		assert.equal(boatCalls(world, "new").length, 1);
+		assert.equal(hints(), 1);
+		await pi.close();
+	});
+
+	test("stays in the session when there is no VM to work in, and other commands take no text", async () => {
+		const pi = world.pi(["--boat"]);
+		pi.selections.push("Cancel");
+		const other = world.boat;
+		other.update((state) => {
+			state.sandboxes.bx_test0001!.state = "stopped";
+		});
+		const before = await file(pi);
+		await pi.prompt("/boat init");
+		assert.match(notifications(pi).at(-1) ?? "", /not ready|is stopped/);
+		assert.equal(await file(pi), before);
+		await pi.prompt("/boat rm now");
+		assert.match(notifications(pi).at(-1) ?? "", /Usage: \/boat .*init/);
+		await pi.close();
+		const printed = await world.print(["--boat", "--boat-yes", "-p", "/boat init"]);
+		assert.match(printed.stderr, /needs pi's UI/);
+		assert.equal(printed.code, 1);
 	});
 });
 

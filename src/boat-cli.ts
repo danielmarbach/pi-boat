@@ -122,6 +122,11 @@ export class BoatCli {
 		return id;
 	}
 
+	/** Rejects when the CLI is missing or not signed in. */
+	async signedIn(signal: AbortSignal): Promise<void> {
+		await this.#call(["list", "--json"], { signal }, () => {}, () => undefined);
+	}
+
 	async info(id: string, call: CallOptions = {}): Promise<Sandbox> {
 		const reply = await this.#object(["info", checked(id), "--json"], id, call);
 		return sandbox((reply.sandbox ?? reply) as Json);

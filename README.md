@@ -45,6 +45,16 @@ pi install git:github.com/danielmarbach/pi-boat
 
 ```sh
 cd ~/code/my-project     # a git repository with at least one commit, on a branch
+pi
+```
+
+```
+/boat init               # once per repository: the agent proposes a setup for the VM
+```
+
+Look at the files it proposes, let pi-boat write and commit them, and quit pi. Then:
+
+```sh
 pi --boat
 ```
 
@@ -55,7 +65,7 @@ Confirm the upload, wait for the VM, and work as usual. Ask the agent to commit 
 /boat rm                 # delete the VM when you are done with this repository
 ```
 
-Without `--boat` or `--boat-yes` the extension does nothing.
+Without `--boat` or `--boat-yes` your session stays a normal one: the extension only adds `/boat init`.
 
 A prompt can go on the command line. Put `--boat` last:
 
@@ -99,6 +109,7 @@ A session started with `--boat` stays a boat session: resuming it, `/new` and fo
 |---|---|
 | `/boat` or `/boat status` | The VM, its state, the uploaded commit, how many commits wait for delivery, what `boat/<branch>` has that your branch doesn't, what of your branch is not uploaded yet, and the commands that still run in the VM or ended unseen. It never resumes a stopped VM |
 | `/boat retry` | Prepare or reconnect again, for instance after the VM was stopped |
+| `/boat init [notes]` | Prepare the repository: the agent proposes a setup script. Works without a VM, in a normal session |
 | `/boat deliver` | Get the VM's commits back |
 | `/boat rm` | Delete the VM |
 
@@ -149,6 +160,33 @@ the project's `setup` and `exclude`.
 The VM starts as a plain Ubuntu machine with common tools. Your setup script adds what your project needs. It runs in
 the repository root as a user with passwordless `sudo`. It runs again when its content changes or the VM is new, so make
 it safe to run twice. None of your environment variables reach it.
+
+### Let the agent write it
+
+```
+/boat init
+/boat init the integration tests need SQL Server
+```
+
+Run it in a normal `pi` session, before there is a VM. A second pi with your current model reads the repository, without
+your conversation, and proposes `.boat/setup.sh` and, if the tests need services, `.boat/compose.yaml`. It runs on your
+machine, but its tools only read a temporary copy of the committed files: it can't run commands, write, or see ignored
+files such as `.env`. Symbolic links and files over 1 MB are left out. Your other pi extensions are loaded, because your model can come from one. Esc cancels it.
+
+You see its report and the files before anything is written. pi-boat then writes them, adds `setup` to `.pi/boat.json`,
+and commits them if you want. It tells you when the boat CLI is missing or not signed in.
+
+Nothing has run at that point. The first `pi --boat` runs the script. When a setup script fails, pi-boat asks whether the
+agent may repair it in the VM. If you agree, the agent fixes the script, tests it with the project's build and tests, and
+commits it; get the fix with `/boat deliver`. Otherwise the tools stay blocked. Without a UI they always do.
+
+In a boat session, `/boat init` opens a new session in which the agent writes the setup in the VM and tests it thoroughly:
+twice in a clean Ubuntu container, then with the project's build and tests. That takes longer. `/resume` brings you back to
+the session before.
+
+The agent is told to only suggest a larger machine, uploaded skills and blocked tools, and never to invent secrets.
+
+### Write it yourself
 
 An example for a repository with .NET and TypeScript and a message broker for integration tests.
 
@@ -393,7 +431,7 @@ It forgets the VM only after boat confirms it is gone. Commits you didn't delive
 | `The checkout is in a temporary folder` | Move the repository; a VM loses such folders when it stops |
 | `which is not below the checkout's real path` | Start pi from the real path, not through a link |
 | `The setup script ... is not a committed file` | Commit the script |
-| `The setup script ... failed with exit code` | The output follows. Fix it, commit, `/boat retry` |
+| `The setup script ... failed with exit code` | The output follows. Let the agent repair it when pi-boat asks, or fix it, commit, `/boat retry` |
 | `not signed in, or your session expired` | `boat login` |
 | `boat new: ...` | boat refused to create a VM, for instance because of a limit of your plan. `boat limits` |
 | `boat ... could not be run` | Install the `boat` CLI and put it on your `PATH` |

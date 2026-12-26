@@ -136,3 +136,10 @@ Compose file work on any Linux machine.
 
 **Why:** boat builds no custom images, and most projects already pin their tools in files that CI uses too. If you prefer Nix,
 mise or a dev container, call it from the setup script.
+
+**Writing the setup:** `/boat init` comes before the first VM, so it runs on your machine and only reads. A second pi with your
+model gets pi's four reading tools and one tool to hand over its proposal; pi-boat itself shows and writes the files. The
+repository can be somebody else's and try to misuse the agent: what it reads could end up in the script, and with it in
+the VM. So it reads a temporary copy of the committed files without symbolic links, and an extension blocks every other
+path and tool. A script that nobody has run can fail, so a failed setup can be repaired by the agent in the VM, where it
+may run things.

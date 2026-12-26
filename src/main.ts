@@ -1,5 +1,6 @@
 import type {
 	ExtensionAPI,
+	ExtensionCommandContext,
 	ExtensionContext,
 	SessionStartEvent,
 	ToolCallEvent,
@@ -10,6 +11,8 @@ import type {
 import { collectAtClose, deliver, say, statusReport } from "./commands.ts";
 import { printable } from "./commits.ts";
 import { guardToolCall } from "./guard.ts";
+import { init } from "./init.ts";
+import { onboard } from "./onboard.ts";
 import { remove } from "./remove.ts";
 import { BoatSession } from "./session.ts";
 import { requireChildExtension } from "./subagents.ts";
@@ -42,7 +45,6 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 	let skills: LoadedSkill[] = [];
 	let registration: { dispose(): void } | undefined;
 	let status: (text: string | undefined) => void = () => {};
-	let registered = false;
 
 	const host: ToolHost = {
 		link: async () => {
@@ -66,33 +68,45 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 	// A child's tools are registered while it loads: pi-subagents adds a `bash` that runs on this machine unless it sees one.
 	if (child) for (const tool of boatTools(host, process.cwd())) pi.registerTool(tool);
 
-	const verbs: Record<string, (session: BoatSession, ctx: ExtensionContext) => Promise<void>> = {
+	const verbs: Record<string, (session: BoatSession, ctx: ExtensionCommandContext, rest: string) => Promise<void>> = {
 		status: async (current, ctx) => say(ctx, await statusReport(current)),
 		retry: async (current, ctx) => {
 			await current.retry();
 			say(ctx, await statusReport(current));
 		},
 		deliver,
+		init,
 		rm: remove,
 	};
 
 	const registerCommand = () => {
 		pi.registerCommand("boat", {
-			description: `The boat VM of this session: ${Object.keys(verbs).join(", ")}`,
+			description: `Work in a boat VM: ${Object.keys(verbs).join(", ")}`,
 			getArgumentCompletions: (prefix) =>
 				Object.keys(verbs)
 					.filter((verb) => verb.startsWith(prefix))
 					.map((verb) => ({ value: verb, label: verb })),
 			handler: async (args, ctx) => {
-				const run = verbs[args.trim() || "status"];
-				if (!session || !run) {
+				const [verb = "", rest = ""] = args.trim().split(/\s+([\s\S]*)/, 2);
+				const run = Object.hasOwn(verbs, verb || "status") ? verbs[verb || "status"] : undefined;
+				if (!session && run === init) {
+					await onboard(pi, ctx, rest).catch((error: Error) => say(ctx, `pi-boat: ${error.message}`, "error"));
+					return;
+				}
+				if (!session) {
+					say(ctx, "This session runs on your machine. Start pi --boat to work in a VM, or prepare this repository for it with /boat init.");
+					return;
+				}
+				if (!run || (rest !== "" && run !== init)) {
 					say(ctx, `Usage: /boat ${Object.keys(verbs).join(" | ")}`, "warning");
 					return;
 				}
-				await run(session, ctx).catch((error: Error) => say(ctx, `pi-boat: ${error.message}`, "error"));
+				await run(session, ctx, rest).catch((error: Error) => say(ctx, `pi-boat: ${error.message}`, "error"));
 			},
 		});
 	};
+
+	if (!child) registerCommand();
 
 	const close = async () => {
 		const closing = session;
@@ -125,8 +139,6 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 			status = (text) => ctx.ui.setStatus("boat", text === undefined ? undefined : printable(text));
 			if (!child) {
 				registerTools(ctx);
-				if (!registered) registerCommand();
-				registered = true;
 			}
 			let unguarded: Error | undefined;
 			if (!connectOnly) {

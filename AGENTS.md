@@ -13,6 +13,8 @@ quoted in the README's troubleshooting table must match the code.
 - `src/main.ts` connects pi's events to `src/session.ts` (one session's VM) and `src/tools.ts`, `src/guard.ts`.
 - `src/commands.ts`, `src/remove.ts`: `/boat`. `src/commits.ts`, `src/deliver.ts` work on the host repository only;
   `src/vm-commits.ts` moves commits between it and the VM.
+- `src/onboard.ts`: `/boat init` on the host; `src/init-helper.ts` is the guard of the pi it starts, and that guard is
+  what keeps it read-only. `src/init.ts`: `/boat init` in a boat session. `src/prompts/`: the tasks they give the agent.
 - `vm/`: scripts that run in the VM.
 - `test/fixture/`: the fake `boat`, the container VM, the scripted model.
 

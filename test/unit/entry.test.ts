@@ -8,6 +8,7 @@ test("--boat-yes alone makes a boat session, so nothing runs on this machine", a
 		const handlers = new Map<string, (event: object, ctx: object) => unknown>();
 		const pi = {
 			registerFlag: () => {},
+			registerCommand: () => {},
 			getFlag: (name: string) => name === flag,
 			on: (event: string, handler: (event: object, ctx: object) => unknown) => handlers.set(event, handler),
 		};
