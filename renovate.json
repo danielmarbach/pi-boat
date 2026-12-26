@@ -1,0 +1,35 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "pi and its remote execution library are released and tested together",
+      "matchPackageNames": [
+        "@earendil-works/pi-coding-agent",
+        "@earendil-works/pi-env"
+      ],
+      "groupName": "pi"
+    },
+    {
+      "description": "The oldest pi that works is a decision, not an update",
+      "matchDepTypes": [
+        "peerDependencies",
+        "engines"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Test and type-check with the oldest supported Node",
+      "matchPackageNames": [
+        "node",
+        "@types/node"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    }
+  ]
+}
