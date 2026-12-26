@@ -10,14 +10,17 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Node ${{ matrix.node }}
+  build-and-test:
+    name: build-and-test (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # The oldest version package.json allows, and the newest.
-        node: ["22.19", "26"]
+        include:
+          - name: oldest Node
+            node: "22.19"
+          - name: newest Node
+            node: "26"
 
     steps:
       - name: Check out repository
@@ -42,14 +45,3 @@ jobs:
 
       - name: Run integration tests
         run: npm run test:integration
-
-  # The check that the protection of `main` requires. Without `always()` it would be skipped, which counts as passed.
-  build-and-test:
-    needs: test
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check that every Node version passed
-        env:
-          RESULT: ${{ needs.test.result }}
-        run: test "$RESULT" = success
