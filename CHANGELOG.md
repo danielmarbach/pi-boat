@@ -10,6 +10,8 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-27
+
 ### Changed
 
 - Runs on Node.js 22.19 and newer, as pi does. Until now it asked for Node.js 24.
