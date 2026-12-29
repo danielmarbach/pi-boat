@@ -10,6 +10,8 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
 ### Changed
 
 - [pi-tgrep](https://github.com/danielmarbach/pi-tgrep) now steps aside automatically in a boat session, so
