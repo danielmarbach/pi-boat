@@ -35,9 +35,7 @@ export interface ToolHost {
 }
 
 const LOG_DROPPED = "\n[pi-boat: the output passed the log's size limit, the rest was dropped]\n";
-const TGREP_HINT =
-	"\n[pi-boat: the command calls tgrep, which the VM does not have; an extension on your machine probably rewrote it. " +
-	"Set PI_TGREP_DISABLED=1 when starting pi with --boat.]\n";
+const TGREP_HINT = "\n[pi-boat: the command calls tgrep, which the VM does not have.]\n";
 
 interface RunOptions {
 	onData: (data: Buffer) => void;

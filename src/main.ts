@@ -27,6 +27,9 @@ export interface Guards {
 	userBash(event: UserBashEvent): UserBashEventResult;
 }
 
+const REMOTE_TOOLS_EVENT = "pi:tools-remote";
+const REMOTE_TOOLS_SOURCE = "pi-boat";
+
 /** Constant, so that the model's prompt cache survives. */
 const PROMPT = [
 	"Your tools run in a disposable Linux VM, not on the user's machine.",
@@ -44,7 +47,14 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 	let session: BoatSession | undefined;
 	let skills: LoadedSkill[] = [];
 	let registration: { dispose(): void } | undefined;
+	let announced = false;
 	let status: (text: string | undefined) => void = () => {};
+
+	const announce = (active: boolean) => {
+		if (!active && !announced) return;
+		announced = active;
+		pi.events.emit(REMOTE_TOOLS_EVENT, { active, source: REMOTE_TOOLS_SOURCE });
+	};
 
 	const host: ToolHost = {
 		link: async () => {
@@ -124,12 +134,16 @@ export default function boat(pi: ExtensionAPI, { child = false } = {}): Guards {
 
 	pi.on("context", (event) => session?.requested(event.messages));
 
-	pi.on("session_shutdown", close);
+	pi.on("session_shutdown", async () => {
+		announce(false);
+		await close();
+	});
 
 	return {
 		async start(ctx, reason) {
 			// pi can start the same session twice.
 			if (session?.sessionId === ctx.sessionManager.getSessionId()) return;
+			announce(true);
 			await close();
 			const inheritedChild = !child && process.env.PI_SUBAGENT_CHILD === "1";
 			const connectOnly = child || inheritedChild;
