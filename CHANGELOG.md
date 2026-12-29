@@ -10,6 +10,13 @@ pi-boat — what changed for them, not how it was implemented internally.
 
 ## [Unreleased]
 
+### Changed
+
+- [pi-tgrep](https://github.com/danielmarbach/pi-tgrep) now steps aside automatically in a boat session, so
+  `PI_TGREP_DISABLED=1` is no longer needed with `pi --boat`. pi-boat announces `{ active: true, source: "pi-boat" }`
+  on `pi.events` as `pi:tools-remote` (and `{ active: false }` at session end); extensions running the tools remotely
+  can use the same event.
+
 ## [0.2.1] - 2026-12-27
 
 ### Changed

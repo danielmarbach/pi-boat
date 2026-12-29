@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { PACKAGE, World } from "../fixture/world.ts";
@@ -128,8 +128,25 @@ describe("a boat session", () => {
 		assert.match(image?.text ?? "", /Read image file pixel\.png \[image\/png\]/);
 		assert.match(middle?.text ?? "", /^150000\n150001\n\n\[50000 more lines in file/);
 		assert.match(missing?.text ?? "", /ENOENT/);
-		assert.match(rewritten?.text ?? "", /tgrep.*not found[\s\S]*PI_TGREP_DISABLED=1[\s\S]*exited with code 127/);
+		assert.match(rewritten?.text ?? "", /tgrep.*not found[\s\S]*the VM does not have[\s\S]*exited with code 127/);
 		await pi.close();
+	});
+
+	test("tells other extensions when the tools run in the VM", async () => {
+		const file = path.join(world.directory, "remote-events.jsonl");
+		world.env.PI_BOAT_TEST_EVENTS = file;
+		try {
+			const pi = world.pi(["--boat"]);
+			await pi.run();
+			await pi.close();
+			const events = (readFileSync(file, "utf8").trim().split("\n") || []).map((line) => JSON.parse(line) as { active?: boolean; source?: string });
+			const started = events.findIndex((event) => event.active === true && event.source === "pi-boat");
+			const ended = events.findIndex((event) => event.active === false && event.source === "pi-boat");
+			assert.notEqual(started, -1, JSON.stringify(events));
+			assert.ok(ended > started, JSON.stringify(events));
+		} finally {
+			delete world.env.PI_BOAT_TEST_EVENTS;
+		}
 	});
 
 	test("tells the model about the VM in a section that does not change", async () => {
@@ -177,6 +194,20 @@ describe("without --boat", () => {
 		}
 		assert.equal(existsSync(path.join(world.agentDir, "boat")), false);
 		assert.equal(existsSync(path.join(world.directory, "calls.jsonl")), false);
+	});
+
+	test("does not announce remote tools without --boat", async () => {
+		world.settings({ packages: [PACKAGE] });
+		const file = path.join(world.directory, "remote-events.jsonl");
+		world.env.PI_BOAT_TEST_EVENTS = file;
+		try {
+			const pi = world.pi([]);
+			await pi.run();
+			await pi.close();
+			assert.equal(existsSync(file), false);
+		} finally {
+			delete world.env.PI_BOAT_TEST_EVENTS;
+		}
 	});
 
 	test("--boat without the package starts nothing", async () => {

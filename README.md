@@ -387,12 +387,13 @@ that reads your files reads your local files, not the VM's.
 **Codemode** works: the tool calls it makes are checked like all others.
 
 **Packages that replace `grep`, `bash` or another of these tools** would run on your machine, so their calls are blocked,
-and the message names the package. [pi-tgrep](https://github.com/danielmarbach/pi-tgrep) also rewrites commands to use
-`tgrep`, which the VM doesn't have. Turn it off for boat sessions:
+and the message names the package.
 
-```sh
-PI_TGREP_DISABLED=1 pi --boat
-```
+[pi-tgrep](https://github.com/danielmarbach/pi-tgrep) steps aside automatically in a boat session. pi-boat announces on
+`pi.events` that the tools run elsewhere: it emits `pi:tools-remote` with `{ active: true, source: "pi-boat" }` when the
+session starts, and `{ active: false, source: "pi-boat" }` when it ends. pi-tgrep then registers no `grep` tool, starts
+no server or index for your checkout, and leaves shell grep commands unchanged. Other extensions that run the tools
+remotely can emit the same event. `PI_TGREP_DISABLED=1` is no longer needed with `pi --boat`.
 
 **Skills.** pi loads them from your machine as usual, and the model can read each loaded `SKILL.md`. Scripts and other
 files of a skill are only available if the skill is listed in `skills`: its folder is then copied to the same path in

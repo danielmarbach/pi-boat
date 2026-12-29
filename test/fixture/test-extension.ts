@@ -1,5 +1,5 @@
 // Loaded into the pi under test: a scripted model, and commands the tests need.
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "../../node_modules/@earendil-works/pi-ai/dist/providers/faux.js";
@@ -54,6 +54,11 @@ export default function testExtension(pi: ExtensionAPI): void {
 				: fauxAssistantMessage(JSON.stringify(messages).includes("acceptance-report") ? ACCEPTED : "done");
 		}),
 	);
+
+	pi.events.on("pi:tools-remote", (data) => {
+		const file = process.env.PI_BOAT_TEST_EVENTS;
+		if (file) appendFileSync(file, `${JSON.stringify(data)}\n`);
+	});
 
 	pi.registerCommand("test-reload", { handler: async (_args, ctx) => ctx.reload() });
 	pi.registerCommand("test-tools", {
